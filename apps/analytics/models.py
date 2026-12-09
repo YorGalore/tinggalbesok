@@ -414,9 +414,23 @@ class Alert(models.Model):
         (SEVERITY_WARNING, "Peringatan"),
         (SEVERITY_CRITICAL, "Kritis"),
     ]
-    STATUS_ACTIVE = "active"
+    
+    # Status lifecycle (Plan 01)
+    STATUS_NEW = "new"
+    STATUS_ACKNOWLEDGED = "acknowledged"
+    STATUS_ASSIGNED = "assigned"
     STATUS_RESOLVED = "resolved"
-    STATUS_CHOICES = [(STATUS_ACTIVE, "Aktif"), (STATUS_RESOLVED, "Teratasi")]
+    STATUS_REOPENED = "reopened"
+    # Legacy status (backward compat)
+    STATUS_ACTIVE = "active"  # mapped to NEW
+    
+    STATUS_CHOICES = [
+        (STATUS_NEW, "Baru"),
+        (STATUS_ACKNOWLEDGED, "Diakui"),
+        (STATUS_ASSIGNED, "Ditugaskan"),
+        (STATUS_RESOLVED, "Teratasi"),
+        (STATUS_REOPENED, "Dibuka Kembali"),
+    ]
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="alerts")
     rule = models.ForeignKey(AlertRule, on_delete=models.CASCADE, related_name="alerts")
@@ -427,10 +441,35 @@ class Alert(models.Model):
     title = models.CharField(max_length=255)
     detail = models.CharField(max_length=500)
     triggered_at = models.DateTimeField()
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_NEW)
+    
+    # Lifecycle fields (Plan 01)
+    assignee = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_alerts",
+    )
+    status_changed_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-triggered_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(status="assigned") | models.Q(assignee__isnull=False),
+                name="assigned_must_have_assignee",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(status__in=["new", "acknowledged", "reopened"])
+                | models.Q(assignee__isnull=True),
+                name="unassigned_states_no_assignee",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["project", "status"], name="alert_proj_status"),
+            models.Index(fields=["assignee", "status"], name="alert_assignee_status"),
+        ]
 
     def __str__(self):
         return self.title
@@ -1336,4 +1375,95 @@ class IncidentEvent(models.Model):
         ordering = ["occurred_at", "id"]
 
     def __str__(self):
-        return f"{self.get_kind_display()} — {self.description[:40]}"
+        return f"{self.get_kind_display()} - {self.description[:40]}"
+
+
+class AlertTransition(models.Model):
+    """Audit log append-only untuk setiap transisi alert.
+    
+    Memenuhi FR-AU-001, FR-AU-003, DR-010, DR-011 (Plan 01).
+    Setiap perubahan status alert MUST menghasilkan baris baru.
+    Baris tidak bisa diubah atau dihapus setelah dibuat.
+    """
+    
+    # Aksi yang dilakukan
+    ACTION_CREATE = "create"
+    ACTION_ACKNOWLEDGE = "acknowledge"
+    ACTION_ASSIGN = "assign"
+    ACTION_REASSIGN = "reassign"
+    ACTION_RESOLVE = "resolve"
+    ACTION_REOPEN = "reopen"
+    ACTION_CONVERT = "convert"
+    
+    ACTION_CHOICES = [
+        (ACTION_CREATE, "Dibuat"),
+        (ACTION_ACKNOWLEDGE, "Diakui"),
+        (ACTION_ASSIGN, "Ditugaskan"),
+        (ACTION_REASSIGN, "Ditugaskan Ulang"),
+        (ACTION_RESOLVE, "Diselesaikan"),
+        (ACTION_REOPEN, "Dibuka Kembali"),
+        (ACTION_CONVERT, "Dikonversi ke Incident"),
+    ]
+    
+    alert = models.ForeignKey(
+        Alert,
+        on_delete=models.PROTECT,  # Audit tidak boleh hilang
+        related_name="transitions",
+    )
+    
+    action = models.CharField(max_length=16, choices=ACTION_CHOICES)
+    
+    # Status transisi
+    from_status = models.CharField(max_length=20, null=True, blank=True)  # NULL untuk CREATE
+    to_status = models.CharField(max_length=20)
+    
+    # Pelaku
+    actor = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,  # NULL = sistem (scheduler)
+        related_name="alert_transitions",
+    )
+    
+    # Assignment tracking
+    assignee_from = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    assignee_to = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    
+    # Catatan
+    note = models.TextField(blank=True, default="")
+    
+    # Timestamp
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    
+    class Meta:
+        db_table = "analytics_alert_transition"
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["alert", "created_at", "id"]),
+        ]
+    
+    def save(self, *args, **kwargs):
+        """FR-AU-003: Append-only."""
+        if self.pk:
+            raise ValueError("AlertTransition tidak bisa diubah setelah dibuat")
+        super().save(*args, **kwargs)
+    
+    def delete(self, *args, **kwargs):
+        """FR-AU-003: Append-only."""
+        raise ValueError("AlertTransition tidak bisa dihapus")
+    
+    def __str__(self):
+        return f"{self.alert_id} {self.action} at {self.created_at}"

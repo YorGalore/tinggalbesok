@@ -23,7 +23,7 @@
 | # | Plan | Pemilik | Hari | Test Target | Status |
 |---|---|---|---|---|---|
 | 00 | Discovery & Kontrak | Semua | 1 | — | ✓ Selesai |
-| 01 | State Machine + Migrasi | Arnold | 3 | +15 | Belum |
+| 01 | State Machine + Migrasi | Arnold | 3 | +15 | ✓ Implementasi selesai (+21 tests) |
 | 02 | Acknowledge + Assign | Arnold | 3 | +25 | Belum |
 | 03 | Resolve + Reopen | Arnold | 2 | +15 | Belum |
 | 04 | Incident + War Room | Ajie | 4 | +20 | Belum |

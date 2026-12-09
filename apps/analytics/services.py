@@ -369,7 +369,7 @@ def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
     alert = (
         Alert.objects
         .select_for_update()
-        .select_related('project', 'assignee')
+        .select_related('project')
         .get(pk=alert_id, project=project)
     )
     
@@ -453,7 +453,7 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
     alert = (
         Alert.objects
         .select_for_update()
-        .select_related('project', 'assignee')
+        .select_related('project')
         .get(pk=alert_id, project=project)
     )
     

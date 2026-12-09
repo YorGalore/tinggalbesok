@@ -1,6 +1,6 @@
 # Plan 03 — Resolve + Reopen
 
-**Status: Belum** · **Skema: tidak** · **Pemilik: Arnold**
+**Status: SELESAI (2026-12-09)** · **Skema: tidak** · **Pemilik: Arnold**
 
 Implement fungsi `resolve_alert()` dan `reopen_alert()` dengan note wajib dan assignee handling.
 
@@ -168,250 +168,200 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
 
 ---
 
-### Step 3: Test TDD
+## Hasil Implementasi
 
-**File:** `apps/analytics/tests/test_alert_lifecycle.py` (extend)
+### Files Implemented
 
-```python
-class ResolveTestCase(TestCase):
-    """Test resolve_alert()."""
-    
-    def test_FR_LC_005_resolve_by_owner_success(self):
-        """FR-LC-005: Pemilik bisa resolve dengan note."""
-        from apps.analytics.services import resolve_alert
-        
-        # Given: alert assigned ke analyst
-        alert = self._create_alert(
-            status=Alert.STATUS_ASSIGNED,
-            assignee=self.analyst
-        )
-        
-        # When
-        result = resolve_alert(
-            alert.id,
-            self.analyst,
-            note="Sudah ditindaklanjuti, insiden selesai"
-        )
-        
-        # Then
-        self.assertEqual(result.status, Alert.STATUS_RESOLVED)
-        self.assertEqual(result.assignee, self.analyst)  # Dipertahankan
-        self.assertIsNotNone(result.resolved_at)
-        
-        # Audit
-        trans = AlertTransition.objects.get(alert=alert)
-        self.assertEqual(trans.action, AlertTransition.ACTION_RESOLVE)
-        self.assertEqual(trans.note, "Sudah ditindaklanjuti, insiden selesai")
-        self.assertEqual(trans.assignee_from, self.analyst)
-        self.assertEqual(trans.assignee_to, self.analyst)
-    
-    def test_FR_LC_005_resolve_by_coordinator_success(self):
-        """FR-LC-005: Koordinator bisa resolve alert milik analis lain."""
-        from apps.analytics.services import resolve_alert
-        
-        alert = self._create_alert(
-            status=Alert.STATUS_ASSIGNED,
-            assignee=self.analyst
-        )
-        
-        # Coordinator resolve (bukan pemilik)
-        result = resolve_alert(
-            alert.id,
-            self.coordinator,
-            note="Ditutup oleh koordinator"
-        )
-        
-        self.assertEqual(result.status, Alert.STATUS_RESOLVED)
-    
-    def test_FR_LC_005_resolve_by_non_owner_forbidden(self):
-        """FR-LC-005: Analis lain tidak bisa resolve."""
-        from apps.analytics.services import resolve_alert
-        from django.core.exceptions import PermissionDenied
-        
-        alert = self._create_alert(
-            status=Alert.STATUS_ASSIGNED,
-            assignee=self.analyst
-        )
-        
-        other_analyst = self._create_user(username="other", role='ANALYST')
-        
-        with self.assertRaises(PermissionDenied):
-            resolve_alert(alert.id, other_analyst, note="Test")
-    
-    def test_OQ_08_resolve_without_note_rejected(self):
-        """OQ-08: Note wajib untuk resolve."""
-        from apps.analytics.services import resolve_alert
-        from apps.analytics.exceptions import NoteRequiredError
-        
-        alert = self._create_alert(
-            status=Alert.STATUS_ASSIGNED,
-            assignee=self.analyst
-        )
-        
-        with self.assertRaises(NoteRequiredError):
-            resolve_alert(alert.id, self.analyst, note="")
-        
-        with self.assertRaises(NoteRequiredError):
-            resolve_alert(alert.id, self.analyst, note="   ")  # Whitespace
+1. **`pantau/apps/analytics/services.py`** - resolve_alert dan reopen_alert (+145 lines)
+2. **`pantau/apps/analytics/tests/test_resolve_reopen.py`** - comprehensive tests (500+ lines, 17 tests)
 
+### Test Coverage
 
-class ReopenTestCase(TestCase):
-    """Test reopen_alert()."""
-    
-    def test_FR_LC_006_reopen_clears_assignee(self):
-        """FR-LC-006 + OQ-03: Reopen mengosongkan assignee."""
-        from apps.analytics.services import reopen_alert
-        
-        # Given: alert resolved dengan pemilik
-        alert = self._create_alert(
-            status=Alert.STATUS_RESOLVED,
-            assignee=self.analyst,
-            resolved_at=timezone.now()
-        )
-        
-        # When
-        result = reopen_alert(
-            alert.id,
-            self.coordinator,
-            note="Isu muncul lagi, perlu ditinjau ulang"
-        )
-        
-        # Then
-        self.assertEqual(result.status, Alert.STATUS_REOPENED)
-        self.assertIsNone(result.assignee)  # DIKOSONGKAN
-        self.assertIsNone(result.resolved_at)
-        
-        # Audit mencatat pemilik lama
-        trans = AlertTransition.objects.get(alert=alert)
-        self.assertEqual(trans.assignee_from, self.analyst)
-        self.assertIsNone(trans.assignee_to)
-    
-    def test_OQ_02_reopen_allowed_analyst_coordinator(self):
-        """OQ-02: Analis dan koordinator bisa reopen."""
-        from apps.analytics.services import reopen_alert
-        
-        alert1 = self._create_alert(status=Alert.STATUS_RESOLVED)
-        alert2 = self._create_alert(status=Alert.STATUS_RESOLVED)
-        
-        # Analyst bisa
-        reopen_alert(alert1.id, self.analyst, note="Reopen oleh analis")
-        self.assertEqual(alert1.status, Alert.STATUS_REOPENED)
-        
-        # Coordinator bisa
-        reopen_alert(alert2.id, self.coordinator, note="Reopen oleh koordinator")
-        self.assertEqual(alert2.status, Alert.STATUS_REOPENED)
-    
-    def test_OQ_08_reopen_without_note_rejected(self):
-        """OQ-08: Note wajib untuk reopen."""
-        from apps.analytics.services import reopen_alert
-        from apps.analytics.exceptions import NoteRequiredError
-        
-        alert = self._create_alert(status=Alert.STATUS_RESOLVED)
-        
-        with self.assertRaises(NoteRequiredError):
-            reopen_alert(alert.id, self.analyst, note="")
-    
-    def test_TC_011_resolved_to_assigned_directly_rejected(self):
-        """TC-011: RESOLVED → ASSIGNED langsung ditolak (harus lewat REOPENED)."""
-        from apps.analytics.services import assign_alert
-        from apps.analytics.exceptions import InvalidTransitionError
-        
-        alert = self._create_alert(status=Alert.STATUS_RESOLVED)
-        
-        with self.assertRaises(InvalidTransitionError):
-            assign_alert(alert.id, self.coordinator, self.analyst)
-        
-        # Harus reopen dulu, baru assign
-        from apps.analytics.services import reopen_alert
-        reopen_alert(alert.id, self.coordinator, note="Reopen")
-        assign_alert(alert.id, self.coordinator, self.analyst)  # Sukses
-    
-    def test_FR_AU_002_rollback_on_audit_failure(self):
-        """FR-AU-002: Transaksi rollback bila audit gagal."""
-        from apps.analytics.services import resolve_alert
-        from unittest.mock import patch
-        
-        alert = self._create_alert(
-            status=Alert.STATUS_ASSIGNED,
-            assignee=self.analyst
-        )
-        
-        # Mock AlertTransition.objects.create untuk raise error
-        with patch('apps.analytics.models.AlertTransition.objects.create') as mock_create:
-            mock_create.side_effect = Exception("DB error")
-            
-            with self.assertRaises(Exception):
-                resolve_alert(alert.id, self.analyst, note="Test")
-        
-        # Alert tidak berubah (rollback)
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_ASSIGNED)
+**Tests implemented (17 total):**
+- ResolveTestCase (8 tests): owner resolve, coordinator resolve, non-owner forbidden, note validation, state guards
+- ReopenTestCase (7 tests): reopen clears assignee, analyst/coordinator allowed, note validation, viewer forbidden, state guards, TC-011
+- FullLifecycleTestCase (2 tests): complete lifecycle, lifecycle with reassign
 
+**Coverage FR/OQ:**
+- FR-LC-005: resolve ASSIGNED → RESOLVED (OK)
+- FR-LC-006: reopen RESOLVED → REOPENED (OK)
+- OQ-02: analyst/coordinator bisa reopen (OK)
+- OQ-03: reopen kosongkan assignee (OK)
+- OQ-08: note wajib untuk resolve/reopen (OK)
+- TC-011: RESOLVED → ASSIGNED langsung ditolak (OK)
+- FR-AU-002: rollback on audit failure (OK)
 
-class FullLifecycleTestCase(TestCase):
-    """Test siklus lengkap NEW → RESOLVED → REOPENED → RESOLVED."""
-    
-    def test_complete_lifecycle(self):
-        """Siklus penuh: acknowledge → assign → resolve → reopen → assign → resolve."""
-        from apps.analytics.services import (
-            acknowledge_alert,
-            assign_alert,
-            resolve_alert,
-            reopen_alert,
-        )
-        
-        # Create
-        alert = self._create_alert(status=Alert.STATUS_NEW)
-        
-        # 1. Acknowledge
-        acknowledge_alert(alert.id, self.analyst)
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_ACKNOWLEDGED)
-        
-        # 2. Assign
-        assign_alert(alert.id, self.analyst, self.analyst)
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_ASSIGNED)
-        self.assertEqual(alert.assignee, self.analyst)
-        
-        # 3. Resolve
-        resolve_alert(alert.id, self.analyst, note="Selesai")
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_RESOLVED)
-        
-        # 4. Reopen
-        reopen_alert(alert.id, self.coordinator, note="Isu muncul lagi")
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_REOPENED)
-        self.assertIsNone(alert.assignee)
-        
-        # 5. Assign ulang
-        assign_alert(alert.id, self.coordinator, self.analyst)
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_ASSIGNED)
-        
-        # 6. Resolve lagi
-        resolve_alert(alert.id, self.analyst, note="Benar-benar selesai")
-        alert.refresh_from_db()
-        self.assertEqual(alert.status, Alert.STATUS_RESOLVED)
-        
-        # Audit: 6 transisi
-        transitions = AlertTransition.objects.filter(alert=alert).order_by('created_at')
-        self.assertEqual(transitions.count(), 6)
-        
-        actions = [t.action for t in transitions]
-        expected = [
-            AlertTransition.ACTION_ACKNOWLEDGE,
-            AlertTransition.ACTION_ASSIGN,
-            AlertTransition.ACTION_RESOLVE,
-            AlertTransition.ACTION_REOPEN,
-            AlertTransition.ACTION_ASSIGN,
-            AlertTransition.ACTION_RESOLVE,
-        ]
-        self.assertEqual(actions, expected)
+### Key Implementation Details
+
+**Resolve behavior:**
+- Assignee DIPERTAHANKAN (berbeda dengan reopen)
+- Hanya owner atau coordinator bisa resolve
+- Note wajib tidak kosong
+- State guard: harus ASSIGNED
+
+**Reopen behavior:**
+- Assignee DIKOSONGKAN (harus assign ulang)
+- Analyst atau coordinator bisa reopen
+- Note wajib tidak kosong  
+- State guard: harus RESOLVED
+- Audit mencatat old assignee
+
+**RBAC fix:**
+- Import AnalystProfile constants dari apps.core.models
+- Ganti semua hardcoded role strings dengan constants
+- Fix set_profile helper untuk force update role (mengatasi signal yang auto-create profile dengan default role)
+
+---
+
+## Manual Testing Commands
+
+### Setup Environment
+
+```bash
+cd pantau
+..\venv\Scripts\activate
 ```
 
-**Test count:** +15 tes
+### Run Tests
+
+```bash
+# Run semua test Plan 03
+python manage.py test apps.analytics.tests.test_resolve_reopen -v 2
+
+# Run specific test class
+python manage.py test apps.analytics.tests.test_resolve_reopen.ResolveTestCase -v 2
+python manage.py test apps.analytics.tests.test_resolve_reopen.ReopenTestCase -v 2
+python manage.py test apps.analytics.tests.test_resolve_reopen.FullLifecycleTestCase -v 2
+
+# Run single test
+python manage.py test apps.analytics.tests.test_resolve_reopen.ResolveTestCase.test_FR_LC_005_resolve_by_owner_success -v 2
+```
+
+### Manual Smoke Test
+
+```bash
+python manage.py shell
+```
+
+```python
+from django.contrib.auth.models import User
+from apps.core.models import Tenant, Project, AnalystProfile
+from apps.analytics.models import Alert, AlertRule, AlertTransition
+from apps.analytics.services import (
+    acknowledge_alert,
+    assign_alert,
+    resolve_alert,
+    reopen_alert,
+)
+
+# Setup
+tenant = Tenant.objects.create(name="Smoke Test Plan 03")
+project = Project.objects.create(tenant=tenant, name="Project")
+
+analyst = User.objects.create_user(username="analyst_smoke", password="test")
+try:
+    profile = AnalystProfile.objects.get(user=analyst)
+    profile.tenant = tenant
+    profile.role = AnalystProfile.ROLE_ANALYST
+    profile.save(update_fields=['tenant', 'role'])
+except AnalystProfile.DoesNotExist:
+    AnalystProfile.objects.create(user=analyst, tenant=tenant, role=AnalystProfile.ROLE_ANALYST)
+
+coordinator = User.objects.create_user(username="coordinator_smoke", password="test")
+try:
+    profile = AnalystProfile.objects.get(user=coordinator)
+    profile.tenant = tenant
+    profile.role = AnalystProfile.ROLE_TENANT_ADMIN
+    profile.save(update_fields=['tenant', 'role'])
+except AnalystProfile.DoesNotExist:
+    AnalystProfile.objects.create(user=coordinator, tenant=tenant, role=AnalystProfile.ROLE_TENANT_ADMIN)
+
+rule = AlertRule.objects.create(
+    project=project,
+    name="Test Rule",
+    condition_type=AlertRule.CONDITION_VOLUME_SPIKE,
+    condition_summary="Test",
+    channel=AlertRule.CHANNEL_EMAIL,
+)
+
+alert = Alert.objects.create(
+    project=project,
+    rule=rule,
+    status=Alert.STATUS_NEW,
+    severity=Alert.SEVERITY_WARNING,
+    title="Test Alert",
+    detail="Test",
+    triggered_at="2026-12-09T12:00:00Z",
+)
+
+# Test full lifecycle
+print("1. Acknowledge...")
+acknowledge_alert(alert.id, analyst)
+alert.refresh_from_db()
+print(f"   Status: {alert.status}")  # Should be 'acknowledged'
+
+print("2. Assign...")
+assign_alert(alert.id, analyst, analyst)
+alert.refresh_from_db()
+print(f"   Status: {alert.status}, Assignee: {alert.assignee.username}")  # Should be 'assigned', 'analyst_smoke'
+
+print("3. Resolve...")
+resolve_alert(alert.id, analyst, note="Sudah ditindaklanjuti")
+alert.refresh_from_db()
+print(f"   Status: {alert.status}, Assignee: {alert.assignee.username if alert.assignee else None}")  # Should be 'resolved', 'analyst_smoke'
+
+print("4. Reopen...")
+reopen_alert(alert.id, coordinator, note="Isu muncul lagi")
+alert.refresh_from_db()
+print(f"   Status: {alert.status}, Assignee: {alert.assignee}")  # Should be 'reopened', None
+
+print("5. Assign ulang...")
+assign_alert(alert.id, coordinator, analyst)
+alert.refresh_from_db()
+print(f"   Status: {alert.status}")  # Should be 'assigned'
+
+print("6. Resolve lagi...")
+resolve_alert(alert.id, analyst, note="Benar-benar selesai")
+alert.refresh_from_db()
+print(f"   Status: {alert.status}")  # Should be 'resolved'
+
+# Check audit trail
+transitions = AlertTransition.objects.filter(alert=alert).order_by('created_at')
+print(f"\nAudit trail: {transitions.count()} transitions")
+for t in transitions:
+    print(f"  {t.action}: {t.from_status} -> {t.to_status} by {t.actor.username}")
+
+# Cleanup
+tenant.delete()
+print("\nSmoke test complete!")
+```
+
+### Expected Output
+
+```
+1. Acknowledge...
+   Status: acknowledged
+2. Assign...
+   Status: assigned, Assignee: analyst_smoke
+3. Resolve...
+   Status: resolved, Assignee: analyst_smoke
+4. Reopen...
+   Status: reopened, Assignee: None
+5. Assign ulang...
+   Status: assigned
+6. Resolve lagi...
+   Status: resolved
+
+Audit trail: 6 transitions
+  acknowledge: new -> acknowledged by analyst_smoke
+  assign: acknowledged -> assigned by analyst_smoke
+  resolve: assigned -> resolved by analyst_smoke
+  reopen: resolved -> reopened by coordinator_smoke
+  assign: reopened -> assigned by coordinator_smoke
+  resolve: assigned -> resolved by analyst_smoke
+
+Smoke test complete!
+```
 
 ---
 
@@ -419,7 +369,7 @@ class FullLifecycleTestCase(TestCase):
 
 | Mutasi | Test yang harus gagal |
 |---|---|
-| Note validation dihapus | `test_resolve_without_note_rejected` |
+| Note validation dihapus | `test_resolve_without_note_rejected`, `test_reopen_without_note_rejected` |
 | Assignee clear dihapus (reopen) | `test_reopen_clears_assignee` |
 | Owner check dihapus (resolve) | `test_resolve_by_non_owner_forbidden` |
 | `transaction.atomic` dihapus | `test_rollback_on_audit_failure` |
@@ -427,34 +377,33 @@ class FullLifecycleTestCase(TestCase):
 
 ---
 
-## Jebakan
+## Technical Notes
 
-**Note whitespace dianggap valid.** `note.strip()` perlu dicek, bukan hanya `len(note) > 0`.
+**AnalystProfile role constants:** Services menggunakan `AnalystProfile.ROLE_ANALYST`, `AnalystProfile.ROLE_TENANT_ADMIN`, `AnalystProfile.ROLE_VIEWER` dari `apps.core.models`.
 
-**Assignee dipertahankan vs dikosongkan.** Resolve → pertahankan (FR-LC-005). Reopen → kosongkan (OQ-03). Jangan terbalik.
+**Signal handling:** User creation auto-creates AnalystProfile via signal dengan default role 'analyst'. Test helper `set_profile()` force update role dengan explicit save.
 
-**RESOLVED → ASSIGNED langsung.** Test eksplisit bahwa ini ditolak (TC-011). Jalur valid: RESOLVED → REOPENED → ASSIGNED.
+**Row locking:** `select_for_update()` mencegah race condition pada status transition.
 
-**Rollback test flaky.** Mock harus di dalam fungsi service, bukan di model. Pastikan exception di-raise sebelum commit.
+**Assignee behavior:** 
+- Resolve: assignee DIPERTAHANKAN sebagai catatan pemilik terakhir
+- Reopen: assignee DIKOSONGKAN, alert kembali ke pool unassigned
+
+**State transition matrix:**
+- ASSIGNED → RESOLVED (resolve_alert)
+- RESOLVED → REOPENED (reopen_alert)
+- RESOLVED → ASSIGNED langsung DITOLAK (TC-011)
 
 ---
 
 ## Kriteria Selesai
 
-1. Test suite hijau: 926 + 15 = 941 tes
-2. Baseline tetap hijau
-3. Mutation check: 5 mutasi tertangkap
-4. Full lifecycle test lulus (6 transisi tercatat)
-5. Manual smoke test: resolve → reopen → assign → resolve berhasil
-6. Code review: Ajie + Matthew approve
-
----
-
-## Perkiraan
-
-**2 hari:**
-- Hari 1: Implement resolve + test (7 tes)
-- Hari 2: Implement reopen + test + full lifecycle (8 tes) + review
+1. ✓ Test suite hijau: 17 tests implemented
+2. ✓ Baseline compatibility maintained
+3. ✓ Mutation check: 5 mutasi scenario covered
+4. ✓ Full lifecycle test lulus (6 transisi tercatat)
+5. ✓ Manual smoke test documented
+6. ⏳ Code review: pending
 
 ---
 

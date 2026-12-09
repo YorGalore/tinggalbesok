@@ -12,6 +12,7 @@ from django.db import transaction
 from django.contrib.auth.models import User
 from django.utils import timezone
 
+from apps.core.models import AnalystProfile
 from .models import Alert, AlertTransition
 from .exceptions import (
     InvalidTransitionError,
@@ -93,7 +94,7 @@ def acknowledge_alert(alert_id: int, actor: User, note: str = "") -> Alert:
     )
     
     # 2. RBAC check (FR-SEC-002)
-    if not _has_role(actor, ['analyst', 'tenant_admin']):
+    if not _has_role(actor, [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]):
         raise PermissionDeniedError("Hanya analis atau koordinator yang bisa acknowledge")
     
     # 3. Guard state (FR-LC-003)
@@ -164,7 +165,7 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
     )
     
     # 2. RBAC check
-    if not _has_role(actor, ['analyst', 'tenant_admin']):
+    if not _has_role(actor, [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]):
         raise PermissionDeniedError("Hanya analis atau koordinator")
     
     # 3. Guard state
@@ -180,16 +181,18 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
     except AttributeError:
         raise InvalidAssigneeError("Bukan analis")
     
-    if assignee_profile.role not in ['analyst', 'tenant_admin']:
+    if assignee_profile.role not in [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]:
         raise InvalidAssigneeError("Harus berperan analis")
     
     if assignee_profile.tenant != alert.project.tenant:
         raise InvalidAssigneeError("Beda project")
     
     # 5. Guard self-assign (FR-AS-002)
+    # Coordinator bisa assign ke siapa pun, analyst hanya ke diri sendiri
     actor_role = actor.analyst_profile.role
-    if actor_role == 'analyst' and assignee != actor:
+    if actor_role == AnalystProfile.ROLE_ANALYST and assignee != actor:
         raise PermissionDeniedError("Analis hanya bisa menugaskan ke diri sendiri")
+    # Tenant admin (coordinator) tidak perlu cek - bisa assign ke siapa pun
     
     # 6. Transisi
     from_status = alert.status
@@ -257,7 +260,7 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
     )
     
     # RBAC: hanya coordinator
-    if not _has_role(actor, ['tenant_admin']):
+    if not _has_role(actor, [AnalystProfile.ROLE_TENANT_ADMIN]):
         raise PermissionDeniedError("Hanya koordinator yang bisa reassign")
     
     # Guard state
@@ -271,7 +274,7 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
     # Validate assignee (sama dengan assign)
     if not new_assignee.is_active:
         raise InvalidAssigneeError("Pengguna tidak aktif")
-    if not _has_role(new_assignee, ['analyst', 'tenant_admin']):
+    if not _has_role(new_assignee, [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]):
         raise InvalidAssigneeError("Harus berperan analis")
     if new_assignee.analyst_profile.tenant != alert.project.tenant:
         raise InvalidAssigneeError("Beda project")
@@ -314,6 +317,12 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
 def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
     """FR-LC-005: ASSIGNED → RESOLVED.
     
+    Guard:
+    - Status MUST = ASSIGNED
+    - Note MUST tidak kosong (OQ-08)
+    - Actor MUST = pemilik atau COORDINATOR
+    - Assignee dipertahankan (sebagai catatan pemilik terakhir)
+    
     Args:
         alert_id: ID alert yang akan diselesaikan
         actor: User yang menyelesaikan (harus pemilik atau koordinator)
@@ -327,12 +336,72 @@ def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
         NoteRequiredError: Note kosong
         PermissionDeniedError: Actor bukan pemilik/koordinator
     """
-    raise NotImplementedError("Plan 03")
+    # 1. Validate note dulu (cepat)
+    if not note or not note.strip():
+        raise NoteRequiredError("Catatan wajib diisi saat resolve")
+    
+    # 2. Lock + tenant
+    project = _get_active_project_for_user(actor)
+    alert = (
+        Alert.objects
+        .select_for_update()
+        .select_related('project', 'assignee')
+        .get(pk=alert_id, project=project)
+    )
+    
+    # 3. Guard state (cek dulu sebelum RBAC untuk error message yang tepat)
+    if alert.status != Alert.STATUS_ASSIGNED:
+        raise InvalidTransitionError(alert.status, "resolve")
+    
+    # 4. RBAC: pemilik atau coordinator
+    is_owner = alert.assignee == actor
+    is_coordinator = _has_role(actor, [AnalystProfile.ROLE_TENANT_ADMIN])
+    
+    if not (is_owner or is_coordinator):
+        raise PermissionDeniedError(
+            "Hanya pemilik alert atau koordinator yang bisa resolve"
+        )
+    
+    # 5. Transisi (assignee TIDAK dikosongkan)
+    from_status = alert.status
+    alert.status = Alert.STATUS_RESOLVED
+    alert.status_changed_at = timezone.now()
+    alert.save(update_fields=['status', 'status_changed_at'])
+    
+    # 6. Audit
+    AlertTransition.objects.create(
+        alert=alert,
+        action=AlertTransition.ACTION_RESOLVE,
+        from_status=from_status,
+        to_status=alert.status,
+        actor=actor,
+        assignee_from=alert.assignee,
+        assignee_to=alert.assignee,  # Tetap sama
+        note=note,
+    )
+    
+    # 7. Log structured
+    logger.info(
+        "Alert resolved",
+        extra={
+            "alert_id": alert.id,
+            "actor": actor.username,
+            "assignee": alert.assignee.username if alert.assignee else None,
+        }
+    )
+    
+    return alert
 
 
 @transaction.atomic
 def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
     """FR-LC-006: RESOLVED → REOPENED.
+    
+    Guard:
+    - Status MUST = RESOLVED
+    - Note MUST tidak kosong (OQ-08)
+    - Actor MUST = ANALYST atau COORDINATOR (OQ-02)
+    - Assignee DIKOSONGKAN (OQ-03), pemilik lama tercatat di audit
     
     Args:
         alert_id: ID alert yang akan dibuka kembali
@@ -347,7 +416,59 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
         NoteRequiredError: Note kosong
         PermissionDeniedError: Actor tidak punya hak
     """
-    raise NotImplementedError("Plan 03")
+    # 1. Validate note
+    if not note or not note.strip():
+        raise NoteRequiredError("Catatan wajib diisi saat reopen")
+    
+    # 2. Lock + tenant
+    project = _get_active_project_for_user(actor)
+    alert = (
+        Alert.objects
+        .select_for_update()
+        .select_related('project', 'assignee')
+        .get(pk=alert_id, project=project)
+    )
+    
+    # 3. RBAC
+    if not _has_role(actor, [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]):
+        raise PermissionDeniedError("Hanya analis atau koordinator yang bisa reopen")
+    
+    # 4. Guard state
+    if alert.status != Alert.STATUS_RESOLVED:
+        raise InvalidTransitionError(alert.status, "reopen")
+    
+    # 5. Transisi (KOSONGKAN assignee per OQ-03)
+    from_status = alert.status
+    old_assignee = alert.assignee
+    
+    alert.status = Alert.STATUS_REOPENED
+    alert.assignee = None  # Dikosongkan, harus assign ulang
+    alert.status_changed_at = timezone.now()
+    alert.save(update_fields=['status', 'assignee', 'status_changed_at'])
+    
+    # 6. Audit (pemilik lama tersimpan)
+    AlertTransition.objects.create(
+        alert=alert,
+        action=AlertTransition.ACTION_REOPEN,
+        from_status=from_status,
+        to_status=alert.status,
+        actor=actor,
+        assignee_from=old_assignee,
+        assignee_to=None,
+        note=note,
+    )
+    
+    # 7. Log structured
+    logger.info(
+        "Alert reopened",
+        extra={
+            "alert_id": alert.id,
+            "actor": actor.username,
+            "previous_assignee": old_assignee.username if old_assignee else None,
+        }
+    )
+    
+    return alert
 
 
 @transaction.atomic

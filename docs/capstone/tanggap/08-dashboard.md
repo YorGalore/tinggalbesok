@@ -21,7 +21,7 @@ Plan 02-03 merged. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: Agregasi Query
+### Step 1: Agregasi Query
 
 **File:** `apps/analytics/selectors.py` (atau buat `dashboards.py`)
 
@@ -109,7 +109,7 @@ def get_workload_dashboard(project: Project) -> dict:
 
 ---
 
-### Hari 1-2: View + Template
+### Step 2: View + Template
 
 **File:** `apps/analytics/views.py`
 
@@ -316,7 +316,7 @@ path('dashboard/workload/', workload_dashboard, name='workload_dashboard'),
 
 ---
 
-### Hari 2: Test
+### Step 3: Test
 
 **File:** `apps/analytics/tests/test_dashboard.py` (new)
 

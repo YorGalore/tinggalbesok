@@ -18,7 +18,7 @@ Plan 01 merged. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: Extend NotificationDelivery Model
+### Step 1: Extend NotificationDelivery Model
 
 **Gap:** Model ada tetapi tanpa retry mechanism.
 
@@ -87,7 +87,7 @@ STATUS_FAILED = "failed"
 
 ---
 
-### Hari 2: Outbox Writer
+### Step 2: Outbox Writer
 
 **File:** `apps/analytics/services.py` (helper internal)
 
@@ -204,7 +204,7 @@ def assign_alert(alert_id, actor, assignee, note=""):
 
 ---
 
-### Hari 2-3: Scheduler Processor
+### Step 3: Scheduler Processor
 
 **File:** `apps/analytics/services.py`
 
@@ -365,7 +365,7 @@ JOB_PROCESS_NOTIFICATIONS = "process_notifications"
 
 ---
 
-### Hari 3-4: Test
+### Step 4: Test
 
 **File:** `apps/analytics/tests/test_notification_outbox.py` (new)
 

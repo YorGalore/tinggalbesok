@@ -17,7 +17,7 @@ Plan 01-06 merged. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: IDOR Test (Insecure Direct Object Reference)
+### Step 1: IDOR Test (Insecure Direct Object Reference)
 
 **File:** `apps/analytics/tests/test_alert_security.py` (new)
 
@@ -309,7 +309,7 @@ class RaceConditionSecurityTestCase(TransactionTestCase):
 
 ---
 
-### Hari 2: SQL Injection & XSS Test
+### Step 2: SQL Injection & XSS Test
 
 **File:** `apps/analytics/tests/test_alert_security.py` (extend)
 
@@ -390,7 +390,7 @@ class XSSTestCase(TestCase):
 
 ---
 
-### Hari 3: Security Checklist & Report
+### Step 3: Security Checklist & Report
 
 **File:** `apps/analytics/tests/test_alert_security.py` (extend)
 

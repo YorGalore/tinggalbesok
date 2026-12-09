@@ -1,6 +1,6 @@
 # Plan 00 — Discovery & Kontrak Tim
 
-**Status: ✓ Selesai** · **Skema: tidak** · **Pemilik: Semua**
+**Status: SELESAI** · **Skema: tidak** · **Pemilik: Semua**
 
 Isi semua placeholder `[TBD-REPO-xx]` dari SRS §14, sepakati kontrak model `AlertTransition`, putuskan OQ yang bisa diputuskan sekarang.
 
@@ -29,10 +29,10 @@ Repo PANTAU berjalan, test suite 886 tes hijau.
 - `mentions` (M2M → Mention)
 
 **Gap:**
-- ❌ Status hanya 2, perlu 5 (NEW/ACKNOWLEDGED/ASSIGNED/RESOLVED/REOPENED)
-- ❌ Tidak ada field `assignee`
-- ❌ Tidak ada field `status_changed_at`
-- ❌ Tidak ada audit log transisi
+- [NO] Status hanya 2, perlu 5 (NEW/ACKNOWLEDGED/ASSIGNED/RESOLVED/REOPENED)
+- [NO] Tidak ada field `assignee`
+- [NO] Tidak ada field `status_changed_at`
+- [NO] Tidak ada audit log transisi
 
 **Jumlah baris:** ~2.300 alert di database dev (dari AlertRule trigger)
 
@@ -149,9 +149,9 @@ sent_at (DateTimeField)
 **Pengiriman:** Sinkron di view (blocking)
 
 **Gap:**
-- ❌ Tidak ada retry (failed = hilang)
-- ❌ Tidak ada outbox pattern
-- ❌ Tidak ada attempt_count, next_attempt_at
+- [NO] Tidak ada retry (failed = hilang)
+- [NO] Tidak ada outbox pattern
+- [NO] Tidak ada attempt_count, next_attempt_at
 
 ---
 

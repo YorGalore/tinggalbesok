@@ -16,7 +16,7 @@ Plan 02 merged. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: Resolve
+### Step 1: Resolve
 
 **File:** `apps/analytics/services.py`
 
@@ -93,7 +93,7 @@ def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
 
 ---
 
-### Hari 1-2: Reopen
+### Step 2: Reopen
 
 **File:** `apps/analytics/services.py`
 
@@ -168,7 +168,7 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
 
 ---
 
-### Hari 2: Test TDD
+### Step 3: Test TDD
 
 **File:** `apps/analytics/tests/test_alert_lifecycle.py` (extend)
 

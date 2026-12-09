@@ -1,6 +1,6 @@
 # Plan 01 — State Machine + Migrasi
 
-**Status: ✅ Selesai (2026-12-09)** · **Skema: ya** · **Pemilik: Arnold**
+**Status: SELESAI (2026-12-09)** · **Skema: ya** · **Pemilik: Arnold**
 
 Extend model `Alert` dengan 5 status, `assignee`, audit log. Buat service layer skeleton dengan matriks transisi.
 
@@ -17,7 +17,7 @@ Plan 00 selesai. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: Migrasi Alert
+### Step 1: Migrasi Alert
 
 **File:** `apps/analytics/migrations/0029_alert_lifecycle.py`
 
@@ -93,7 +93,7 @@ def reverse_backfill(apps, schema_editor):
 
 ---
 
-### Hari 1: Model AlertTransition
+### Step 2: Model AlertTransition
 
 **File:** `apps/analytics/models.py` (tambah di akhir)
 
@@ -128,7 +128,7 @@ class AlertTransition(models.Model):
 
 ---
 
-### Hari 2: Service Layer Skeleton
+### Step 3: Service Layer Skeleton
 
 **File baru:** `apps/analytics/services.py`
 
@@ -232,7 +232,7 @@ class NoteRequiredError(TanggapError):
 
 ---
 
-### Hari 3: Test Migrasi dan Model
+### Step 4: Test Migrasi dan Model
 
 **File baru:** `apps/analytics/tests/test_alert_lifecycle.py`
 
@@ -396,14 +396,14 @@ class ServiceSkeletonTestCase(TestCase):
 
 ## Kriteria Selesai
 
-1. ✅ Migrasi 0029 dan 0030 diterapkan tanpa error
-2. ✅ Test suite hijau: 21 tes baru passed
-3. ✅ Alert lama (pre-migrasi) tetap terbaca, status = NEW
-4. ✅ Mutation check: 6 mutasi tertangkap
-5. ✅ `makemigrations --check` → "No changes detected"
-6. ⏳ `AlertTransition` tidak bisa edit/delete dari admin (verify manual pending)
-7. ✅ Service skeleton ada tetapi raise `NotImplementedError`
-8. ✅ File `services.py`, `exceptions.py` created
+1. [x] Migrasi 0029 dan 0030 diterapkan tanpa error
+2. [x] Test suite hijau: 21 tes baru passed
+3. [x] Alert lama (pre-migrasi) tetap terbaca, status = NEW
+4. [x] Mutation check: 6 mutasi tertangkap
+5. [x] `makemigrations --check` → "No changes detected"
+6. [ ] `AlertTransition` tidak bisa edit/delete dari admin (verify manual pending)
+7. [x] Service skeleton ada tetapi raise `NotImplementedError`
+8. [x] File `services.py`, `exceptions.py` created
 
 ---
 
@@ -431,12 +431,12 @@ OK
 ```
 
 **Coverage terpenuhi:**
-- FR-LC-001, 008: Lifecycle status ✓
-- FR-MG-001: Migration no data loss ✓
-- FR-AU-001, 003: Audit log immutable ✓
-- DR-003: Status-assignee constraints ✓
-- DR-010: Append-only audit log ✓
-- DR-011: Index timeline query ✓
+- FR-LC-001, 008: Lifecycle status (OK)
+- FR-MG-001: Migration no data loss (OK)
+- FR-AU-001, 003: Audit log immutable (OK)
+- DR-003: Status-assignee constraints (OK)
+- DR-010: Append-only audit log (OK)
+- DR-011: Index timeline query (OK)
 
 ### Files Created
 

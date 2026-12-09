@@ -17,7 +17,7 @@ Plan 02-04 merged. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: View Alert List dengan Filter
+### Step 1: View Alert List dengan Filter
 
 **File:** `apps/analytics/views.py` (extend existing `alerts_view`)
 
@@ -240,7 +240,7 @@ def alert_list(request):
 
 ---
 
-### Hari 2: View Alert Detail dengan Riwayat
+### Step 2: View Alert Detail dengan Riwayat
 
 **File:** `apps/analytics/views.py`
 
@@ -564,7 +564,7 @@ def _get_available_actions(alert: Alert, user: User) -> list:
 
 ---
 
-### Hari 3: Test UI
+### Step 3: Test UI
 
 **File:** `apps/analytics/tests/test_alert_ui.py` (new)
 

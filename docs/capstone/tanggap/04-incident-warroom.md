@@ -18,7 +18,7 @@ Plan 01 merged. Checklist:
 
 ## Yang Harus Dikerjakan
 
-### Hari 1: Migrasi Incident
+### Step 1: Migrasi Incident
 
 **Gap:** `Incident` sudah ada (auto-detect dari mentions), perlu tambah `alert` FK.
 
@@ -46,7 +46,7 @@ Incident.add_field(
 
 ---
 
-### Hari 1-2: Model IncidentActivity
+### Step 2: Model IncidentActivity
 
 **Gap:** `IncidentEvent` sudah ada tetapi tidak append-only.
 
@@ -101,7 +101,7 @@ class IncidentEvent(models.Model):
 
 ---
 
-### Hari 2: Service Convert
+### Step 3: Service Convert
 
 **File:** `apps/analytics/services.py`
 
@@ -266,7 +266,7 @@ def close_incident(incident_id: int, actor: User, note: str = "") -> Incident:
 
 ---
 
-### Hari 3: War Room Timeline
+### Step 4: War Room Timeline
 
 **Lokasi:** `apps/analytics/selectors.py` (atau di service)
 
@@ -353,7 +353,7 @@ def get_war_room_timeline(incident_id: int, actor: User) -> list:
 
 ---
 
-### Hari 4: View + Template War Room
+### Step 5: View + Template War Room
 
 **File:** `apps/analytics/views.py`
 
@@ -501,7 +501,7 @@ path('incidents/<int:incident_id>/war-room/', war_room_incident, name='war_room_
 
 ---
 
-### Hari 4: Test
+### Step 6: Test
 
 **File:** `apps/analytics/tests/test_war_room.py` (new)
 

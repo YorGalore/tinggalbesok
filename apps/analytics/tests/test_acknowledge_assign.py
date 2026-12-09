@@ -112,7 +112,9 @@ class AcknowledgeTestCase(TestCase):
         other_rule = AlertRule.objects.create(
             project=other_project,
             name="Other Rule",
-            rule_type="volume_spike",
+            condition_type=AlertRule.CONDITION_VOLUME_SPIKE,
+            condition_summary="Other rule",
+            channel=AlertRule.CHANNEL_EMAIL,
         )
         alert = Alert.objects.create(
             project=other_project,
@@ -277,6 +279,9 @@ class AssignTestCase(TestCase):
         """User tanpa AnalystProfile tidak bisa assign/be assigned."""
         alert = self._create_alert(status=Alert.STATUS_ACKNOWLEDGED)
         no_profile = User.objects.create_user(username="noprofile")
+        
+        # Delete profile created by signal
+        AnalystProfile.objects.filter(user=no_profile).delete()
         
         with self.assertRaises(InvalidAssigneeError):
             assign_alert(alert.id, self.coordinator, no_profile)

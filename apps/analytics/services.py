@@ -86,6 +86,10 @@ def acknowledge_alert(alert_id: int, actor: User, note: str = "") -> Alert:
     """
     # 1. Lock + filter tenant (FR-SEC-001, FR-AS-005)
     project = _get_active_project_for_user(actor)
+    
+    # Refetch actor to avoid stale cached profile
+    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    
     alert = (
         Alert.objects
         .select_for_update()
@@ -157,6 +161,10 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
     """
     # 1. Lock + filter tenant
     project = _get_active_project_for_user(actor)
+    
+    # Refetch actor to avoid stale cached profile
+    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    
     alert = (
         Alert.objects
         .select_for_update()
@@ -173,12 +181,18 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
         raise InvalidTransitionError(alert.status, "assign")
     
     # 4. Validate assignee (FR-AS-003)
+    # Refetch assignee to avoid stale profile
+    try:
+        assignee = User.objects.select_related('analyst_profile').get(pk=assignee.pk)
+    except User.DoesNotExist:
+        raise InvalidAssigneeError("User tidak ditemukan")
+    
     if not assignee.is_active:
         raise InvalidAssigneeError("Pengguna tidak aktif")
     
     try:
         assignee_profile = assignee.analyst_profile
-    except AttributeError:
+    except (AttributeError, AnalystProfile.DoesNotExist):
         raise InvalidAssigneeError("Bukan analis")
     
     if assignee_profile.role not in [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]:
@@ -188,11 +202,10 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
         raise InvalidAssigneeError("Beda project")
     
     # 5. Guard self-assign (FR-AS-002)
-    # Coordinator bisa assign ke siapa pun, analyst hanya ke diri sendiri
-    actor_role = actor.analyst_profile.role
-    if actor_role == AnalystProfile.ROLE_ANALYST and assignee != actor:
+    # Analyst hanya bisa assign ke diri sendiri, coordinator bisa assign ke siapa pun
+    is_coordinator = _has_role(actor, [AnalystProfile.ROLE_TENANT_ADMIN])
+    if not is_coordinator and assignee != actor:
         raise PermissionDeniedError("Analis hanya bisa menugaskan ke diri sendiri")
-    # Tenant admin (coordinator) tidak perlu cek - bisa assign ke siapa pun
     
     # 6. Transisi
     from_status = alert.status
@@ -252,6 +265,10 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
     """
     # Lock + tenant
     project = _get_active_project_for_user(actor)
+    
+    # Refetch actor to avoid stale cached profile
+    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    
     alert = (
         Alert.objects
         .select_for_update()
@@ -272,6 +289,9 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
         raise InvalidAssigneeError("Assignee baru sama dengan yang lama")
     
     # Validate assignee (sama dengan assign)
+    # Refetch to avoid stale profile
+    new_assignee = User.objects.select_related('analyst_profile').get(pk=new_assignee.pk)
+    
     if not new_assignee.is_active:
         raise InvalidAssigneeError("Pengguna tidak aktif")
     if not _has_role(new_assignee, [AnalystProfile.ROLE_ANALYST, AnalystProfile.ROLE_TENANT_ADMIN]):
@@ -342,6 +362,10 @@ def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
     
     # 2. Lock + tenant
     project = _get_active_project_for_user(actor)
+    
+    # Refetch actor to avoid stale cached profile
+    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    
     alert = (
         Alert.objects
         .select_for_update()
@@ -422,6 +446,10 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
     
     # 2. Lock + tenant
     project = _get_active_project_for_user(actor)
+    
+    # Refetch actor to avoid stale cached profile
+    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    
     alert = (
         Alert.objects
         .select_for_update()

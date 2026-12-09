@@ -311,10 +311,12 @@ class AlertConstraintTestCase(TransactionTestCase):
         self.assertEqual(alert.assignee, self.user)
 
 
-class ServiceSkeletonTestCase(TestCase):
-    """Test skeleton service (NotImplementedError expected)."""
+class ServiceImplementedTestCase(TestCase):
+    """Test services are now implemented (Plan 02)."""
     
     def setUp(self):
+        from apps.core.models import AnalystProfile
+        
         self.tenant = Tenant.objects.create(name="Test Tenant")
         self.project = Project.objects.create(
             tenant=self.tenant,
@@ -323,8 +325,9 @@ class ServiceSkeletonTestCase(TestCase):
         self.rule = AlertRule.objects.create(
             project=self.project,
             name="Test Rule",
-            condition_type="sentiment",
-            threshold=0.5,
+            condition_type=AlertRule.CONDITION_VOLUME_SPIKE,
+            condition_summary="Test rule",
+            channel=AlertRule.CHANNEL_EMAIL,
         )
         self.alert = Alert.objects.create(
             project=self.project,
@@ -339,33 +342,12 @@ class ServiceSkeletonTestCase(TestCase):
             username="testuser",
             password="testpass",
         )
-    
-    def test_acknowledge_raises_not_implemented(self):
-        """Skeleton: acknowledge belum diimplementasi."""
-        with self.assertRaises(NotImplementedError):
-            services.acknowledge_alert(self.alert.id, self.user)
-    
-    def test_assign_raises_not_implemented(self):
-        """Skeleton: assign belum diimplementasi."""
-        with self.assertRaises(NotImplementedError):
-            services.assign_alert(self.alert.id, self.user, self.user)
-    
-    def test_reassign_raises_not_implemented(self):
-        """Skeleton: reassign belum diimplementasi."""
-        with self.assertRaises(NotImplementedError):
-            services.reassign_alert(self.alert.id, self.user, self.user)
-    
-    def test_resolve_raises_not_implemented(self):
-        """Skeleton: resolve belum diimplementasi."""
-        with self.assertRaises(NotImplementedError):
-            services.resolve_alert(self.alert.id, self.user, "Note")
-    
-    def test_reopen_raises_not_implemented(self):
-        """Skeleton: reopen belum diimplementasi."""
-        with self.assertRaises(NotImplementedError):
-            services.reopen_alert(self.alert.id, self.user, "Note")
+        AnalystProfile.objects.update_or_create(
+            user=self.user,
+            defaults={"tenant": self.tenant, "role": AnalystProfile.ROLE_ANALYST}
+        )
     
     def test_convert_raises_not_implemented(self):
-        """Skeleton: convert belum diimplementasi."""
+        """Convert still raises NotImplementedError (Plan 04)."""
         with self.assertRaises(NotImplementedError):
             services.convert_alert_to_incident(self.alert.id, self.user)

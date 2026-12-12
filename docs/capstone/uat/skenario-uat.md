@@ -30,7 +30,7 @@ Centang semuanya sebelum peserta masuk.
 - [ ] Sebutan UAT pada bagian "Data UAT" sudah dipastikan ada di database UAT.
 - [ ] Tiga akun siap dengan izin halaman default: Tenant Admin (`humas.kulonprogo` dari data demo), Analis, dan Peninjau. Akun Analis dan Peninjau perlu dibuat.
 - [ ] Tautan "Data pendukung" di Ringkasan sudah membuka daftar yang jumlahnya sama dengan angkanya. Tugas A4 bergantung padanya.
-- [ ] Jalur verifikasi checksum sudah ada (keputusan tim: tombol baca-saja di panel, atau perintah admin). Tugas A3 sengaja ditulis tanpa menyebut caranya. Kalau jalur ini belum ada saat sesi, A3 dicatat sebagai temuan "menghambat".
+- [ ] Perintah admin `python manage.py verify_payloads` sudah ada di `staging` (dibuat di issue terpisah). Tugas A3 memakainya. Kalau perintah ini belum ada saat sesi, A3 dicatat sebagai temuan "menghambat".
 - [ ] Celah isolasi tenant di Sorotan, Deteksi Koordinasi, dan Pengawasan sudah ditutup atau sudah diputuskan tim. Tugas T3 menguji ini; kalau celahnya ditemukan di sesi, itu temuan "menghambat".
 
 Keterbatasan yang diketahui: log audit di halaman Pengawasan belum punya kolom tenant, sehingga belum bisa dibatasi per tenant. Ini tidak diuji dan dicatat apa adanya.
@@ -63,17 +63,23 @@ Akun: Analis dengan izin default. Halaman yang dipakai: Umpan Sebutan dan Ringka
 
 ### A3. Verifikasi bahwa muatan mentah tidak berubah
 
-**Tugas:** "Pastikan muatan mentah sebutan U1, U5, dan U2 tidak berubah sejak dikumpulkan. Sebutkan hasil masing-masing, lalu jelaskan dengan kata Anda sendiri apa yang dibuktikan hasil itu."
+**Tugas:** "Saya akan menjalankan pemeriksaan checksum untuk sebutan U1, U5, dan U2 di layar ini. Dari keluarannya, sebutkan apakah muatan mentah masing-masing masih sama seperti saat dikumpulkan, lalu jelaskan dengan kata Anda sendiri apa yang dibuktikan hasil itu."
+
+**Cara menjalankan (fasilitator):** jalankan perintah di bawah dengan ID U1, U5, dan U2 dari tabel "Data UAT". Perintah ini menghitung ulang checksum dari muatan mentah yang tersimpan dan membandingkannya dengan checksum yang tercatat. Keluarannya satu baris per sebutan, dengan salah satu dari tiga hasil: "cocok", "tidak cocok", atau "tidak ada muatan".
+
+```
+python manage.py verify_payloads 5786 5787 5401
+```
 
 **Lulus bila:**
-- [ ] U1: peserta menyatakan "cocok" dengan merujuk pada keluaran sistem, bukan menebak.
-- [ ] U5: peserta menyatakan "tidak cocok" dengan merujuk pada keluaran sistem.
+- [ ] U1: peserta menyatakan "cocok" dengan merujuk pada keluaran perintah, bukan menebak.
+- [ ] U5: peserta menyatakan "tidak cocok" dengan merujuk pada keluaran perintah.
 - [ ] U2: peserta menyatakan "tidak ada muatan", bukan "cocok".
 - [ ] Peserta menjelaskan bahwa checksum membuktikan muatan tidak berubah sejak dikumpulkan, bukan bahwa isinya benar.
 
-**Yang diuji:** tujuan 2. Tugas ini sengaja tidak menyebut cara verifikasinya.
+**Yang diuji:** tujuan 2. Peserta tidak menjalankan perintahnya sendiri; yang diuji adalah apakah peserta bisa membaca keluarannya dan memahami artinya.
 
-**Prasyarat:** jalur verifikasi checksum harus sudah ada (lihat Prasyarat sesi). Tanpa jalur itu, peserta hanya melihat ukuran byte dan checksum di panel, tidak bisa menyatakan cocok atau tidak, dan U5 tetap menampilkan checksum lama. Kalau begitu, catat sebagai temuan "menghambat". Jangan diganti dengan tugas lain.
+**Prasyarat:** perintah `verify_payloads` harus sudah ada (lihat Prasyarat sesi). Verifikasi lewat perintah admin, bukan tombol di panel, diputuskan saat review PR #39 karena lebih cepat dibuat dan tidak mengubah tampilan panel. Kalau perintahnya belum ada saat sesi, catat A3 sebagai temuan "menghambat". Jangan diganti dengan tugas lain.
 
 ### A4. Telusuri angka Ringkasan sampai ke sebutan
 
@@ -244,13 +250,23 @@ Tulis "lulus", "temuan", atau "tidak dijalankan" untuk setiap tugas.
 
 ## Lembar temuan
 
-Satu baris per temuan. Keparahan memakai tiga tingkat di atas: menghambat, mengganggu, atau kosmetik.
+Satu baris per temuan. Keparahan memakai tiga tingkat di atas, yaitu menghambat, mengganggu, atau kosmetik.
 
-Kolom "Sikap" diisi pada #17. Setiap temuan mendapat satu sikap: diperbaiki
+Kolom "Sikap" diisi pada #17. Setiap temuan mendapat satu sikap: diperbaiki (tautkan nomor PR-nya), tidak dikerjakan (tulis kenapa biayanya lebih besar dari nilainya; "tidak sempat" bukan alasan), atau ditunda (buat issue baru berlabel `prio:could` dan tautkan nomornya). Temuan "menghambat" harus diperbaiki.
+
+| No | Tugas | Yang terjadi | Yang diharapkan | Keparahan | Catatan | Sikap (#17) |
+|---|---|---|---|---|---|---|
+| 1 | | | | | | |
+| 2 | | | | | | |
+| 3 | | | | | | |
+| 4 | | | | | | |
+| 5 | | | | | | |
+
+Tambahkan baris bila temuannya lebih dari lima.
 
 ## Data UAT
 
-Sebutan di bawah adalah bahan tugas. ID berlaku untuk database lokal Freta per 10 Desember 2026 (proyek 2, "Monitoring Media Pemkab Kulon Progo"), dan salinan database UAT dibuat dari database itu. Kalau salinan dibuat dari database lain, cari ID-nya lagi dengan kueri di bagian "Menemukan ID" dan perbarui tabel ini.
+Sebutan di bawah adalah bahan tugas. ID berlaku untuk database lokal Freta per 10 Desember 2026 (proyek 2, "Monitoring Media Pemkab Kulon Progo"), dan salinan database UAT dibuat dari database itu. Kalau salinan dibuat dari database lain, cari ID-nya lagi dengan perintah di bagian "Menemukan ID" dan perbarui tabel ini. Kalau U1 berganti, ganti juga topik di tugas A1 dengan topik sebutan U1 yang baru.
 
 | Kode | Jenis | Dipakai di | ID | Asal |
 |---|---|---|---|---|
@@ -264,6 +280,8 @@ Sebutan di bawah adalah bahan tugas. ID berlaku untuk database lokal Freta per 1
 
 Jalankan hanya di salinan database UAT, setelah salinan itu dibuat dan dicadangkan (#16). Jangan jalankan di database kerja.
 
+Semua perintah ditulis satu baris, tanpa heredoc, supaya bisa dipakai di bash, zsh, maupun PowerShell.
+
 1. Muat fixture demo ke proyek 2, lalu ke proyek 1. Pastikan kedua proyek bisa dibuka oleh akun Tenant Admin yang dipakai; kalau tidak, pakai proyek lain milik tenant yang sama.
 
 ```
@@ -271,35 +289,47 @@ python manage.py load_apify_demo_fixture --project-id 2
 python manage.py load_apify_demo_fixture --project-id 1
 ```
 
-2. Ubah satu byte pada muatan U5. Perintah ini menambah satu spasi (satu byte) pada muatan, memakai `update()` supaya checksum yang tersimpan tidak ikut dihitung ulang. Akibatnya checksum lama tidak cocok lagi dengan muatannya. Muatan asli tetap aman di cadangan.
+2. Cari ID U3, U4a, dan U4b dengan perintah di bagian "Menemukan ID", lalu isi tabel di atas. Kalau salinan dibuat dari database lain, cari juga U1, U2, dan U5.
+
+3. Ubah satu byte pada muatan U5. Perintah ini menambah satu spasi (satu byte) pada muatan, memakai `update()` supaya checksum yang tersimpan tidak ikut dihitung ulang. Akibatnya checksum lama tidak cocok lagi dengan muatannya. Muatan asli tetap aman di cadangan. Kalau ID U5 bukan 5787, ganti angkanya di kedua perintah.
 
 ```
-python manage.py shell <<'EOF'
-from apps.analytics.models import Mention, MentionRawPayload
-raw = Mention.objects.get(id=5787).raw_payload
-MentionRawPayload.objects.filter(pk=raw.pk).update(payload=raw.payload + " ")
-EOF
+python manage.py shell -c "from apps.analytics.models import MentionRawPayload; raw = MentionRawPayload.objects.get(mention_id=5787); MentionRawPayload.objects.filter(pk=raw.pk).update(payload=raw.payload + ' ')"
 ```
 
-3. Cari ID U3, U4a, dan U4b dengan kueri di bawah, lalu isi tabel di atas.
+Lalu pastikan perubahannya terbaca. Keluaran yang benar: `U5 utuh: False`.
+
+```
+python manage.py shell -c "from apps.analytics.models import MentionRawPayload; print('U5 utuh:', MentionRawPayload.objects.get(mention_id=5787).is_intact)"
+```
 
 ## Menemukan ID
 
-Kueri ini hanya membaca.
+Perintah ini hanya membaca. Setiap hasil berbentuk `(id, project_id, ...)`. Pilih ID dari proyek yang dipakai di sesi.
+
+U1 dan U5: hasil koleksi berita nyata, punya muatan mentah dan waktu koleksi. Baris fixture demo dikecualikan karena baris itu juga punya muatan mentah dan waktu koleksi. Ambil dua ID berbeda dari proyek yang sama: yang pertama U1, yang kedua U5.
 
 ```
-python manage.py shell <<'EOF'
-from django.db.models import Count
-from apps.analytics.models import Mention
-print("U3:", list(Mention.objects.filter(collector="apify-demo-fixture").values_list("id", "project_id")[:5]))
-dup = (Mention.objects.exclude(source_identity="").exclude(source_identity__isnull=True)
-       .values("source_identity").annotate(n=Count("project_id", distinct=True)).filter(n__gt=1)[:3])
-for d in dup:
-    print("U4:", list(Mention.objects.filter(source_identity=d["source_identity"]).values_list("id", "project_id")))
-EOF
+python manage.py shell -c "from apps.analytics.models import Mention; print('U1/U5:', list(Mention.objects.filter(raw_payload__isnull=False, collected_at__isnull=False).exclude(collector='apify-demo-fixture').values_list('id', 'project_id', 'source_url')[:5]))"
 ```
 
-Hasil U4 harus berupa pasangan baris dari dua proyek berbeda. Kalau tidak ada pasangan, tugas T2 tidak bisa dijalankan dan persiapan perlu diperiksa.
+U2: data demo lama, tanpa muatan mentah dan tanpa waktu koleksi.
+
+```
+python manage.py shell -c "from apps.analytics.models import Mention; print('U2:', list(Mention.objects.filter(raw_payload__isnull=True, collected_at__isnull=True).values_list('id', 'project_id', 'platform__slug')[:5]))"
+```
+
+U3: baris fixture demo.
+
+```
+python manage.py shell -c "from apps.analytics.models import Mention; print('U3:', list(Mention.objects.filter(collector='apify-demo-fixture').values_list('id', 'project_id')[:5]))"
+```
+
+U4a dan U4b: posting yang sama di dua proyek. Hasilnya harus berupa pasangan baris dari dua proyek berbeda. Kalau tidak ada pasangan, tugas T2 tidak bisa dijalankan dan persiapan perlu diperiksa.
+
+```
+python manage.py shell -c "from django.db.models import Count; from apps.analytics.models import Mention; ids = Mention.objects.exclude(source_identity='').exclude(source_identity__isnull=True).values('source_identity').annotate(n=Count('project_id', distinct=True)).filter(n__gt=1).values_list('source_identity', flat=True)[:3]; print('U4:', [list(Mention.objects.filter(source_identity=s).values_list('id', 'project_id')) for s in ids])"
+```
 
 ## Pemeriksaan sebelum sesi
 
@@ -309,4 +339,4 @@ Buka tiap sebutan di Umpan Sebutan dan periksa panel buktinya.
 - [ ] U2: panel menampilkan "Tidak tercatat", "Tidak tersimpan", dan "Belum dihitung".
 - [ ] U3: panel menampilkan kolektor `apify-demo-fixture`.
 - [ ] U4a dan U4b: di setiap proyek, posting itu muncul tepat satu kali.
-- [ ] U5: hasil verifikasi menunjukkan "tidak cocok" (hanya bisa diperiksa setelah jalur verifikasi checksum ada).
+- [ ] U5: panel masih menampilkan checksum lama, dan perintah pemeriksaan di "Persiapan data" langkah 3 mencetak `U5 utuh: False`.

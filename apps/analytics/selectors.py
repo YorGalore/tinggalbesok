@@ -253,6 +253,9 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
         mention__is_political=False,
         sentiment=sentiment,
     ).select_related("target", "target__parent")
+    # The same two filters as `rows`, carried on every evidence link so the list
+    # it opens is the list that was counted (#40).
+    window = {"since": since.isoformat(), "non_political": "1"}
 
     total = rows.count()
     if not total:
@@ -263,7 +266,10 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
                 value=0, unit="percent",
                 label="ditujukan ke pemerintah daerah ini",
                 method="tidak ada atribusi pada periode ini",
-                evidence=EvidenceRef("attribution", {"own_government": "1", "sentiment": sentiment}),
+                evidence=EvidenceRef(
+                    "attribution",
+                    {"own_government": "1", "sentiment": sentiment, **window},
+                ),
             ),
             "sentiment": sentiment,
         }
@@ -312,7 +318,8 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
                         f"ke {bucket['label'].lower()}"
                     ),
                     evidence=EvidenceRef(
-                        "attribution", {"target": entity["id"], "sentiment": sentiment}
+                        "attribution",
+                        {"target": entity["id"], "sentiment": sentiment, **window},
                     ),
                     contributing=entity["count"],
                     confidence=e_conf,
@@ -333,7 +340,8 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
                     "satu sebutan dapat menyasar lebih dari satu pihak)"
                 ),
                 evidence=EvidenceRef(
-                    "attribution", {"level": bucket["level"], "sentiment": sentiment}
+                    "attribution",
+                    {"level": bucket["level"], "sentiment": sentiment, **window},
                 ),
                 contributing=bucket["count"],
                 confidence=confidence,
@@ -357,7 +365,8 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
             f"{SENTIMENT_LABELS[sentiment].lower()} ({total} baris atribusi)"
         ),
         evidence=EvidenceRef(
-            "attribution", {"own_government": "1", "sentiment": sentiment}
+            "attribution",
+            {"own_government": "1", "sentiment": sentiment, **window},
         ),
         contributing=own_count,
         confidence=own_conf,
@@ -384,6 +393,8 @@ def driver_summary(project, days=30, limit=8):
         project=project, posted_at__gte=since, is_political=False,
         sentiment=Mention.SENTIMENT_NEGATIVE,
     )
+    # Carried on every evidence link so the list it opens is the list counted (#40).
+    window = {"since": since.isoformat(), "non_political": "1"}
     total_negative = negative.count()
     labelled = negative.filter(drivers__isnull=False).distinct().count()
 
@@ -419,7 +430,7 @@ def driver_summary(project, days=30, limit=8):
                     f"sebutan negatif berlabel \"{row['driver__name']}\" ÷ seluruh "
                     f"sebutan negatif yang sudah berlabel alasan ({labelled} sebutan)"
                 ),
-                evidence=EvidenceRef("driver", {"driver": row["driver_id"]}),
+                evidence=EvidenceRef("driver", {"driver": row["driver_id"], **window}),
                 contributing=row["n"],
                 confidence=confidence,
                 low_confidence_pct=low_pct,

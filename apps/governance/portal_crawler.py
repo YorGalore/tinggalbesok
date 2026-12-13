@@ -7,9 +7,11 @@ matches a monitoring keyword are opened as articles.
 """
 
 import json
+import logging
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import urllib.robotparser
@@ -33,6 +35,12 @@ MAX_RESPONSE_BYTES = 3_000_000
 MAX_DISCOVERED = 60
 MAX_MATCHES_PER_SOURCE = 20
 MAX_CRAWL_DELAY_SECONDS = 10
+# One retry, not a loop: a portal that is down stays down, and a crawler that keeps
+# knocking is the behaviour this module exists to avoid.
+MAX_ATTEMPTS = 2
+RETRY_BACKOFF_SECONDS = 2
+
+logger = logging.getLogger(__name__)
 
 _crawl_delays = {}
 _last_request_at = {}
@@ -135,6 +143,18 @@ class PortalCrawlError(RuntimeError):
     pass
 
 
+def _worth_retrying(exc):
+    """Whether a failed request is worth one more attempt.
+
+    A 5xx is the server saying "not now", and a dropped connection or timeout says
+    nothing about the URL. A 4xx is an answer: retrying a 403 or 404 only spends the
+    publisher's bandwidth to be told the same thing.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code >= 500
+    return isinstance(exc, OSError)
+
+
 def _get(url):
     host = urllib.parse.urlparse(url).netloc.lower()
     with _rate_lock:
@@ -152,19 +172,25 @@ def _get(url):
             "Accept-Language": "id-ID,id;q=0.9,en;q=0.5",
         },
     )
-    try:
-        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
-            content_type = response.headers.get("Content-Type", "")
-            payload = response.read(MAX_RESPONSE_BYTES + 1)
-            if len(payload) > MAX_RESPONSE_BYTES:
-                raise PortalCrawlError(f"respons terlalu besar: {url}")
-            with _rate_lock:
-                _last_request_at[host] = time.monotonic()
-            return payload, content_type, response.geturl()
-    except PortalCrawlError:
-        raise
-    except Exception as exc:
-        raise PortalCrawlError(f"gagal membuka {url}: {exc}") from exc
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
+                content_type = response.headers.get("Content-Type", "")
+                payload = response.read(MAX_RESPONSE_BYTES + 1)
+                if len(payload) > MAX_RESPONSE_BYTES:
+                    raise PortalCrawlError(f"respons terlalu besar: {url}")
+                with _rate_lock:
+                    _last_request_at[host] = time.monotonic()
+                return payload, content_type, response.geturl()
+        except PortalCrawlError:
+            raise
+        except Exception as exc:
+            if attempt < MAX_ATTEMPTS and _worth_retrying(exc):
+                # Never come back sooner than the portal's own crawl delay, even
+                # when that is longer than the backoff.
+                time.sleep(max(RETRY_BACKOFF_SECONDS, delay))
+                continue
+            raise PortalCrawlError(f"gagal membuka {url}: {exc}") from exc
 
 
 def _robots_allows(url):
@@ -472,6 +498,25 @@ def _matched_keyword(item, keywords):
     return next((keyword for keyword in keywords if keyword.lower() in haystack), "")
 
 
+def _dedupe_by_link(items):
+    """Keep the first item for each link; one article is one mention.
+
+    A feed can list the same article twice with slightly different pubDates (seen on
+    dinkes.kulonprogokab.go.id, 2.5 minutes apart). `source_identity` hashes
+    `posted_at`, so both copies became separate rows and one article was counted
+    twice — the kind of quiet inflation this product claims not to do.
+    """
+    seen = set()
+    unique = []
+    for item in items:
+        link = item.get("link", "")
+        if link and link in seen:
+            continue
+        seen.add(link)
+        unique.append(item)
+    return unique
+
+
 def crawl(domain, keywords):
     """Discover and extract keyword-matching articles for one configured domain."""
     spec = PORTALS.get(domain.domain)
@@ -490,7 +535,7 @@ def crawl(domain, keywords):
         discovered = parse_listing(raw, final_url, content_type)
 
     results = []
-    for item in discovered:
+    for item in _dedupe_by_link(discovered):
         link = item.get("link", "")
         if not link or not _matches_prefix(link, spec.article_prefixes):
             continue
@@ -505,12 +550,23 @@ def crawl(domain, keywords):
         # valid-looking SHA-256 (the digest of the empty string), and a checksum that
         # verifies perfectly over nothing is worse than no checksum at all.
         if not item.get("body") and _robots_allows(link):
-            article_raw, article_type, _article_url = _get(link)
-            item["_raw"] = article_raw
-            details = parse_article(article_raw, article_type)
-            for key in ("title", "description", "body", "posted_at"):
-                if details.get(key):
-                    item[key] = details[key]
+            try:
+                article_raw, article_type, _article_url = _get(link)
+            except PortalCrawlError:
+                # The feed already carried this item's own XML, title, description and
+                # date. Losing one article page must not cost the other 19 items of the
+                # portal: store what the feed said and say so in the log.
+                logger.warning(
+                    "halaman artikel gagal, memakai entry feed: %s (%s)",
+                    link,
+                    domain.domain,
+                )
+            else:
+                item["_raw"] = article_raw
+                details = parse_article(article_raw, article_type)
+                for key in ("title", "description", "body", "posted_at"):
+                    if details.get(key):
+                        item[key] = details[key]
         item["matched_keyword"] = keyword
         results.append(item)
         if len(results) >= MAX_MATCHES_PER_SOURCE:

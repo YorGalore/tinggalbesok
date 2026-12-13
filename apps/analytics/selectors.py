@@ -393,8 +393,14 @@ def driver_summary(project, days=30, limit=8):
         project=project, posted_at__gte=since, is_political=False,
         sentiment=Mention.SENTIMENT_NEGATIVE,
     )
-    # Carried on every evidence link so the list it opens is the list counted (#40).
-    window = {"since": since.isoformat(), "non_political": "1"}
+    # Carried on every evidence link so the list it opens is the list counted (#40),
+    # and carrying `sentiment` for the same reason: the share below counts *negative*
+    # mentions, so its link must too.
+    window = {
+        "since": since.isoformat(),
+        "non_political": "1",
+        "sentiment": Mention.SENTIMENT_NEGATIVE,
+    }
     total_negative = negative.count()
     labelled = negative.filter(drivers__isnull=False).distinct().count()
 
@@ -403,6 +409,11 @@ def driver_summary(project, days=30, limit=8):
             mention__project=project,
             mention__posted_at__gte=since,
             mention__is_political=False,
+            # `needs_driver()` deliberately labels a *positive* mention that carries a
+            # negative attribution. Counting it here while `labelled` above stays
+            # negative-only would divide by a smaller population than it counts, and a
+            # single reason could read as 200%.
+            mention__sentiment=Mention.SENTIMENT_NEGATIVE,
         )
         .values("driver_id", "driver__name", "driver__color")
         .annotate(n=Count("mention_id", distinct=True))
@@ -416,6 +427,10 @@ def driver_summary(project, days=30, limit=8):
                 driver_id=row["driver_id"],
                 mention__project=project,
                 mention__posted_at__gte=since,
+                # The same set as `rows`, so "Keyakinan model" describes the
+                # mentions the share is about rather than a wider population.
+                mention__is_political=False,
+                mention__sentiment=Mention.SENTIMENT_NEGATIVE,
             ).values_list("confidence", flat=True)
         )
         confidence, low_pct = confidence_stats(confidences)

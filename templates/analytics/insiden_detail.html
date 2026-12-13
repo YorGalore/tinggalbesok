@@ -193,7 +193,7 @@
               <td class="mono">{% if signal.available %}{{ signal.contribution }}{% else %}tidak ada data{% endif %}</td>
               <td>
                 {% if signal.evidence_kind %}
-                <a class="mono-link" href="{% url 'analytics:feed' %}?bukti={{ signal.evidence_kind }}">Lihat →</a>
+                <a class="mono-link" href="{% url 'analytics:feed' %}?{{ signal|evidence_query }}">Lihat →</a>
                 {% endif %}
               </td>
             </tr>

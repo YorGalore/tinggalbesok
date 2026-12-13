@@ -117,7 +117,7 @@ class Resolver:
 def _resolve_mention(project, params):
     from .models import Mention
 
-    qs = Mention.objects.filter(project=project)
+    qs = _apply_scope(Mention.objects.filter(project=project), params)
     if params.get("sentiment"):
         qs = qs.filter(sentiment=params["sentiment"])
     if params.get("content_type"):
@@ -127,45 +127,56 @@ def _resolve_mention(project, params):
     return qs
 
 
-def _apply_window(qs, params):
-    """Narrow to the mentions a Ringkasan metric counted over.
+def _apply_scope(qs, params):
+    """Narrow to the mentions a metric counted over.
 
-    Ringkasan counts only non-political mentions posted since a cut-off. A link
-    that drops either filter opens a longer list than the number it explains, so
-    the selectors pass both along: ``since`` as an ISO datetime and
-    ``non_political`` as a flag. An unreadable ``since`` resolves to no mentions
-    rather than to an unfiltered list.
+    Most numbers are counted over part of a project: Ringkasan over non-political
+    mentions since a cut-off, an incident over its own mentions, an escalation
+    signal over its incident inside the assessment window. A link that drops any
+    of these filters opens a longer list than the number it explains, so the
+    selectors pass them along: ``since`` and ``until`` as ISO datetimes,
+    ``non_political`` as a flag, ``incident`` as an id. An unreadable value
+    resolves to no mentions rather than to an unfiltered list.
     """
     from .models import Mention
 
-    if params.get("since"):
-        try:
-            since = parse_datetime(params["since"])
-        except ValueError:
-            since = None
-        if since is None:
-            return Mention.objects.none()
-        qs = qs.filter(posted_at__gte=since)
+    for key, lookup in (("since", "posted_at__gte"), ("until", "posted_at__lte")):
+        if params.get(key):
+            try:
+                moment = parse_datetime(params[key])
+            except ValueError:
+                moment = None
+            if moment is None:
+                return Mention.objects.none()
+            qs = qs.filter(**{lookup: moment})
     if params.get("non_political"):
         qs = qs.filter(is_political=False)
+    if params.get("incident"):
+        if not str(params["incident"]).isdigit():
+            return Mention.objects.none()
+        qs = qs.filter(incidents__id=params["incident"])
     return qs
 
 
 def _resolve_attribution(project, params):
     from .models import Mention
 
-    qs = _apply_window(
+    qs = _apply_scope(
         Mention.objects.filter(project=project, attributions__isnull=False), params
     )
+    # One filter() call, so every condition applies to the same attribution row.
+    # Separate calls would let a post that praises PU and blames someone else
+    # count as "negative about PU".
+    match = Q()
     if params.get("target"):
-        qs = qs.filter(attributions__target_id=params["target"])
+        match &= Q(attributions__target_id=params["target"])
     if params.get("level"):
-        qs = qs.filter(attributions__target__level=params["level"])
+        match &= Q(attributions__target__level=params["level"])
     if params.get("own_government"):
-        qs = qs.filter(own_government_q())
+        match &= own_government_q()
     if params.get("sentiment"):
-        qs = qs.filter(attributions__sentiment=params["sentiment"])
-    return qs.distinct()
+        match &= Q(attributions__sentiment=params["sentiment"])
+    return qs.filter(match).distinct()
 
 
 def own_government_q(prefix="attributions"):
@@ -187,7 +198,7 @@ def own_government_q(prefix="attributions"):
 def _resolve_driver(project, params):
     from .models import Mention
 
-    qs = _apply_window(
+    qs = _apply_scope(
         Mention.objects.filter(project=project, drivers__isnull=False), params
     )
     if params.get("driver"):
@@ -202,8 +213,11 @@ def _resolve_thread(project, params):
     started it, since every thread metric is computed from the replies."""
     from .models import Mention
 
-    qs = Mention.objects.filter(
-        project=project, content_type__in=Mention.REACTIVE_CONTENT_TYPES
+    qs = _apply_scope(
+        Mention.objects.filter(
+            project=project, content_type__in=Mention.REACTIVE_CONTENT_TYPES
+        ),
+        params,
     )
     if params.get("root"):
         qs = qs.filter(parent_id=params["root"])
@@ -216,18 +230,23 @@ def _resolve_thread(project, params):
 
 RESOLVERS = {
     "mention": Resolver(
-        params=("sentiment", "content_type", "issue"), fn=_resolve_mention
+        params=("sentiment", "content_type", "issue", "incident", "since", "until"),
+        fn=_resolve_mention,
     ),
     "attribution": Resolver(
         params=(
             "target", "level", "sentiment", "own_government", "since", "non_political",
+            "incident",
         ),
         fn=_resolve_attribution,
     ),
     "driver": Resolver(
         params=("driver", "sentiment", "since", "non_political"), fn=_resolve_driver
     ),
-    "thread": Resolver(params=("root", "toxic", "stance"), fn=_resolve_thread),
+    "thread": Resolver(
+        params=("root", "toxic", "stance", "incident", "since", "until"),
+        fn=_resolve_thread,
+    ),
 }
 
 

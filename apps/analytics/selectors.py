@@ -1835,7 +1835,11 @@ def incident_attribution(incident):
                 ),
                 evidence=EvidenceRef(
                     "attribution",
-                    {"target": target.id, "sentiment": Mention.SENTIMENT_NEGATIVE},
+                    {
+                        "incident": incident.id,
+                        "target": target.id,
+                        "sentiment": Mention.SENTIMENT_NEGATIVE,
+                    },
                 ),
                 contributing=entry["count"],
                 confidence=confidence,

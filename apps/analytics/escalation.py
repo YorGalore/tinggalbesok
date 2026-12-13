@@ -535,6 +535,14 @@ def assess_incident(incident, window_days=DEFAULT_WINDOW_DAYS, weights=None):
     mentions = Mention.objects.filter(incidents=incident)
 
     signals = collect_signals(incident.project, mentions, since, until)
+    # Each signal measured this incident's mentions inside [since, until]; its
+    # "Lihat" link must open that same set, not the whole project (#26).
+    scope = {
+        "incident": incident.id, "since": since.isoformat(), "until": until.isoformat(),
+    }
+    for signal in signals:
+        if signal.evidence_kind:
+            signal.evidence_params = {**signal.evidence_params, **scope}
     score, confidence, contributions = score_signals(signals, weights)
     tier = tier_for(score)
     tier_display = dict(EscalationAssessment.TIER_CHOICES)[tier]

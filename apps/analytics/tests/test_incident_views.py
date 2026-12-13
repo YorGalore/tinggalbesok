@@ -5,7 +5,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.analytics import incidents
+from apps.analytics import escalation, incidents
 from apps.analytics.models import (
     Category, Incident, IncidentEvent, Issue, IssueLabel, Mention, OPD,
     SubCategory,
@@ -415,3 +415,41 @@ class IncidentRefreshTriggerTest(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Incident.objects.filter(project=self.project).count(), 1)
+
+
+class IncidentSignalLinkTest(TestCase):
+    """The "Lihat →" link beside each escalation signal must carry the incident (#26).
+
+    It used to render only ``?bukti=<kind>``, which opens every mention in the
+    project rather than the mentions the signal measured.
+    """
+
+    def setUp(self):
+        tenant = Tenant.objects.create(name="Instansi A")
+        self.project = Project.objects.create(tenant=tenant, name="Proyek A")
+        user = get_user_model().objects.create_user(username="analis", password="rahasia123")
+        AnalystProfile.objects.update_or_create(
+            user=user, defaults={"tenant": tenant, "role": AnalystProfile.ROLE_ANALYST},
+        )
+        self.client.force_login(user)
+        platform = Platform.objects.create(slug="x", display_name="X")
+        self.incident = Incident.objects.create(
+            project=self.project, title="Jalan Rusak", severity=Incident.SEVERITY_LOW,
+        )
+        for hours in (1, 2, 3):
+            self.incident.mentions.add(Mention.objects.create(
+                project=self.project, platform=platform, author_handle="@warga",
+                content_snippet="jalan berlubang", sentiment=Mention.SENTIMENT_NEGATIVE,
+                posted_at=timezone.now() - timedelta(hours=hours),
+            ))
+        escalation.assess_incident(self.incident)
+
+    def test_signal_links_carry_the_incident(self):
+        response = self.client.get(
+            reverse("analytics:insiden_detail", args=[self.incident.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, f"?bukti=mention&amp;incident={self.incident.pk}&amp;since="
+        )
+        self.assertNotContains(response, '?bukti=mention"')

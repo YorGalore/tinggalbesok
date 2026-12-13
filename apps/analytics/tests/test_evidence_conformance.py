@@ -13,13 +13,14 @@ from django.utils import timezone
 
 from apps.core.models import Platform, Project, Province, Regency, Tenant
 from apps.analytics import (
-    attribution, comment_intel, drivers, escalation, selectors,
+    attribution, comment_intel, drivers, escalation, incidents, selectors,
 )
 from apps.analytics.metrics import (
     LOW_CONFIDENCE, EvidenceRef, Metric, RESOLVERS, resolve_evidence,
 )
 from apps.analytics.models import (
-    AttributionTarget, Incident, Mention, MentionAttribution, OPD,
+    AttributionTarget, Category, Incident, Issue, IssueLabel, Mention,
+    MentionAttribution, OPD, SubCategory,
 )
 
 
@@ -327,3 +328,143 @@ class RingkasanEvidenceWindowTest(TestCase):
     def test_an_unreadable_since_opens_no_mentions_rather_than_all(self):
         ref = EvidenceRef.from_params(QueryDict("bukti=driver&since=bukan-tanggal"))
         self.assertEqual(resolve_evidence(self.project, ref).count(), 0)
+
+
+class IncidentEvidenceTest(TestCase):
+    """Every number on the Insiden page must link to the mentions behind it (#26).
+
+    An incident counts the set `refresh_candidates` stored in `incident.mentions`.
+    Its attribution links and its escalation-signal links used to resolve over the
+    whole project instead, so they opened mentions the incident never counted.
+    """
+
+    def setUp(self):
+        tenant = Tenant.objects.create(name="Pemkab Kulon Progo")
+        self.project = Project.objects.create(tenant=tenant, name="Pemantauan")
+        self.platform = Platform.objects.create(
+            slug="x", display_name="X (Twitter)", method=Platform.METHOD_INTERNAL
+        )
+        province = Province.objects.create(name="DI Yogyakarta")
+        self.regency = Regency.objects.create(province=province, name="Kulon Progo")
+        OPD.objects.create(
+            project=self.project, name="Dinas Pekerjaan Umum", slug="pu", abbr="PU"
+        )
+        attribution.ensure_registry(self.project)
+        self.pu = AttributionTarget.objects.get(
+            project=self.project, name="Dinas Pekerjaan Umum"
+        )
+        self.pusat = AttributionTarget.objects.get(
+            project=self.project, level=AttributionTarget.LEVEL_PUSAT
+        )
+        sub = SubCategory.objects.create(
+            category=Category.objects.create(name="Infrastruktur"), name="Jalan"
+        )
+        self.issue = Issue.objects.create(subcategory=sub, name="Jalan Rusak")
+
+        # Five labelled negative mentions: enough for detection to raise an incident.
+        members = [self._mention(hours=h + 1, labelled=True) for h in range(5)]
+        for mention in members[:3]:
+            self._blame(mention, self.pu, Mention.SENTIMENT_NEGATIVE)
+        # One post that praises PU but blames the central government. Its negative
+        # attribution is not to PU, so it is not part of PU's number.
+        self._blame(members[3], self.pu, Mention.SENTIMENT_POSITIVE)
+        self._blame(members[3], self.pusat, Mention.SENTIMENT_NEGATIVE)
+        # Blames PU too, but carries no issue label, so it is not in the incident.
+        self.outside = self._mention(hours=1, labelled=False)
+        self._blame(self.outside, self.pu, Mention.SENTIMENT_NEGATIVE)
+
+        self.incident = incidents.refresh_candidates(self.project)[0]
+
+    def _mention(self, hours, labelled):
+        mention = Mention.objects.create(
+            project=self.project, platform=self.platform, regency=self.regency,
+            author_handle="@warga", content_snippet="jalan berlubang",
+            sentiment=Mention.SENTIMENT_NEGATIVE, engagement_count=10,
+            posted_at=timezone.now() - timezone.timedelta(hours=hours),
+        )
+        if labelled:
+            IssueLabel.objects.create(
+                mention=mention, issue=self.issue, source=IssueLabel.SOURCE_AUTO
+            )
+        return mention
+
+    def _blame(self, mention, target, sentiment):
+        MentionAttribution.objects.create(
+            mention=mention, target=target, sentiment=sentiment, confidence=0.85
+        )
+
+    def _open(self, query):
+        """Resolve a link the way the feed does, from its querystring."""
+        ref = EvidenceRef.from_params(QueryDict(query))
+        return set(resolve_evidence(self.project, ref).values_list("pk", flat=True))
+
+    def test_supporting_mentions_are_the_set_the_count_was_taken_from(self):
+        supporting = incidents.supporting_mentions(self.incident)
+        self.assertEqual(self.incident.mention_count, 5)
+        self.assertEqual(supporting.count(), self.incident.mention_count)
+        self.assertNotIn(self.outside, supporting)
+
+    def test_a_mention_from_another_tenant_never_supports_an_incident(self):
+        other = Project.objects.create(
+            tenant=Tenant.objects.create(name="Kemenko PMK"), name="Pangan"
+        )
+        foreign = Mention.objects.create(
+            project=other, platform=self.platform, author_handle="@lain",
+            content_snippet="jalan berlubang", sentiment=Mention.SENTIMENT_NEGATIVE,
+            posted_at=timezone.now(),
+        )
+        self.incident.mentions.add(foreign)
+
+        supporting = incidents.supporting_mentions(self.incident)
+        self.assertNotIn(foreign, supporting)
+        self.assertEqual(supporting.count(), 5)
+
+    def test_attribution_links_open_exactly_the_counted_mentions(self):
+        targets = selectors.incident_attribution(self.incident)["targets"]
+        self.assertTrue(targets)
+        for entry in targets:
+            metric = entry["metric"]
+            with self.subTest(target=entry["name"]):
+                opened = len(self._open(metric.evidence.to_query()))
+                self.assertEqual(
+                    opened, metric.contributing,
+                    f"{entry['name']} shows {metric.contributing} but its link opens {opened}",
+                )
+
+    def test_every_signal_link_opens_only_this_incident_inside_its_window(self):
+        from apps.analytics.templatetags.analytics_extras import evidence_query
+
+        # Kept by an earlier detection, but older than the assessment window.
+        old = self._mention(hours=24 * 10, labelled=True)
+        self.incident.mentions.add(old)
+        assessment = escalation.assess_incident(self.incident)
+        assessment.refresh_from_db()  # read the signals back as stored JSON
+        in_window = set(
+            incidents.supporting_mentions(self.incident)
+            .filter(
+                posted_at__gte=assessment.window_start,
+                posted_at__lte=assessment.window_end,
+            )
+            .values_list("pk", flat=True)
+        )
+
+        linked = [s for s in assessment.signals if s["evidence_kind"]]
+        self.assertTrue(linked)
+        for signal in linked:
+            with self.subTest(signal=signal["key"]):
+                opened = self._open(evidence_query(signal))
+                self.assertTrue(opened)
+                self.assertLessEqual(opened, in_window)
+                if signal["key"] == "velocity":
+                    self.assertEqual(opened, in_window)
+
+    def test_an_incident_link_opened_in_another_tenant_opens_nothing(self):
+        other = Project.objects.create(
+            tenant=Tenant.objects.create(name="Kemenko PMK"), name="Pangan"
+        )
+        ref = EvidenceRef("mention", {"incident": self.incident.pk})
+        self.assertEqual(resolve_evidence(other, ref).count(), 0)
+        self.assertEqual(resolve_evidence(self.project, ref).count(), 5)
+
+    def test_an_unreadable_incident_id_opens_no_mentions(self):
+        self.assertEqual(self._open("bukti=mention&incident=bukan-angka"), set())

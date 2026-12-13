@@ -17,6 +17,7 @@ untuk dipercaya.
 | Minggu | Fokus | Berkas |
 |---|---|---|
 | 43 | Fondasi sampai pengujian integrasi | [2026-W43.md](2026-W43.md) |
+| 50 | Portal berita baru dan skenario UAT | [2026-W50.md](2026-W50.md) |
 
 ## Cara mengisi
 

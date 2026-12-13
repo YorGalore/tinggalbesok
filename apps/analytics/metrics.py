@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 from django.db.models import Q
+from django.utils.dateparse import parse_datetime
 
 # Below this, a model's label is weak enough that a reviewer should look before
 # acting on it. Surfaced per metric as `low_confidence_pct`, never used to hide
@@ -126,10 +127,36 @@ def _resolve_mention(project, params):
     return qs
 
 
+def _apply_window(qs, params):
+    """Narrow to the mentions a Ringkasan metric counted over.
+
+    Ringkasan counts only non-political mentions posted since a cut-off. A link
+    that drops either filter opens a longer list than the number it explains, so
+    the selectors pass both along: ``since`` as an ISO datetime and
+    ``non_political`` as a flag. An unreadable ``since`` resolves to no mentions
+    rather than to an unfiltered list.
+    """
+    from .models import Mention
+
+    if params.get("since"):
+        try:
+            since = parse_datetime(params["since"])
+        except ValueError:
+            since = None
+        if since is None:
+            return Mention.objects.none()
+        qs = qs.filter(posted_at__gte=since)
+    if params.get("non_political"):
+        qs = qs.filter(is_political=False)
+    return qs
+
+
 def _resolve_attribution(project, params):
     from .models import Mention
 
-    qs = Mention.objects.filter(project=project, attributions__isnull=False)
+    qs = _apply_window(
+        Mention.objects.filter(project=project, attributions__isnull=False), params
+    )
     if params.get("target"):
         qs = qs.filter(attributions__target_id=params["target"])
     if params.get("level"):
@@ -160,7 +187,9 @@ def own_government_q(prefix="attributions"):
 def _resolve_driver(project, params):
     from .models import Mention
 
-    qs = Mention.objects.filter(project=project, drivers__isnull=False)
+    qs = _apply_window(
+        Mention.objects.filter(project=project, drivers__isnull=False), params
+    )
     if params.get("driver"):
         qs = qs.filter(drivers__driver_id=params["driver"])
     if params.get("sentiment"):
@@ -190,10 +219,14 @@ RESOLVERS = {
         params=("sentiment", "content_type", "issue"), fn=_resolve_mention
     ),
     "attribution": Resolver(
-        params=("target", "level", "sentiment", "own_government"),
+        params=(
+            "target", "level", "sentiment", "own_government", "since", "non_political",
+        ),
         fn=_resolve_attribution,
     ),
-    "driver": Resolver(params=("driver", "sentiment"), fn=_resolve_driver),
+    "driver": Resolver(
+        params=("driver", "sentiment", "since", "non_political"), fn=_resolve_driver
+    ),
     "thread": Resolver(params=("root", "toxic", "stance"), fn=_resolve_thread),
 }
 

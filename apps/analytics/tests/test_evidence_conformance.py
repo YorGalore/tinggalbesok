@@ -7,6 +7,7 @@ selectors over a realistic corpus and fail the build if any metric cannot.
 That is the point of the whole evidence spine: "avoid black-box analytics" is a
 property enforced here, not a claim made in a slide.
 """
+from django.http import QueryDict
 from django.test import TestCase
 from django.utils import timezone
 
@@ -14,7 +15,9 @@ from apps.core.models import Platform, Project, Province, Regency, Tenant
 from apps.analytics import (
     attribution, comment_intel, drivers, escalation, selectors,
 )
-from apps.analytics.metrics import LOW_CONFIDENCE, Metric, RESOLVERS, resolve_evidence
+from apps.analytics.metrics import (
+    LOW_CONFIDENCE, EvidenceRef, Metric, RESOLVERS, resolve_evidence,
+)
 from apps.analytics.models import (
     AttributionTarget, Incident, Mention, MentionAttribution, OPD,
 )
@@ -248,3 +251,79 @@ class EscalationEvidenceTest(ConformanceTest):
         for signal in assessment.signals:
             if signal["evidence_kind"]:
                 self.assertIn(signal["evidence_kind"], RESOLVERS)
+
+
+class RingkasanEvidenceWindowTest(TestCase):
+    """Ringkasan counts only non-political mentions from the last 30 days, so the
+    "Lihat sebutan pendukung" link must open exactly those mentions (#40).
+
+    The reference is resolved through a querystring, as the feed does: a filter
+    the resolver does not register is dropped by ``EvidenceRef.from_params``, and
+    resolving the in-memory reference directly would not notice.
+    """
+
+    COUNTED = 3
+
+    def setUp(self):
+        tenant = Tenant.objects.create(name="Pemkab Kulon Progo")
+        self.project = Project.objects.create(tenant=tenant, name="Pemantauan")
+        platform = Platform.objects.create(
+            slug="x", display_name="X (Twitter)", method=Platform.METHOD_INTERNAL
+        )
+        OPD.objects.create(
+            project=self.project, name="Dinas Pekerjaan Umum", slug="pu", abbr="PU"
+        )
+        attribution.ensure_registry(self.project)
+        drivers.ensure_drivers(self.project)
+        target = AttributionTarget.objects.get(
+            project=self.project, name="Dinas Pekerjaan Umum"
+        )
+
+        now = timezone.now()
+        counted = [(now - timezone.timedelta(hours=h + 1), False) for h in range(self.COUNTED)]
+        left_out = [
+            (now - timezone.timedelta(days=45), False),  # older than the window
+            (now - timezone.timedelta(days=46), False),
+            (now - timezone.timedelta(hours=2), True),   # political
+            (now - timezone.timedelta(hours=3), True),
+        ]
+        for index, (posted_at, political) in enumerate(counted + left_out):
+            mention = Mention.objects.create(
+                project=self.project, platform=platform,
+                author_handle=f"@warga{index}",
+                content_snippet="jalan berlubang dibiarkan bertahun tahun",
+                sentiment=Mention.SENTIMENT_NEGATIVE, posted_at=posted_at,
+                is_political=political,
+            )
+            MentionAttribution.objects.create(
+                mention=mention, target=target,
+                sentiment=Mention.SENTIMENT_NEGATIVE, confidence=0.85,
+            )
+            drivers.label(mention)
+
+    def _metrics(self):
+        yield from walk_metrics(selectors.attribution_summary(self.project), "attribution")
+        yield from walk_metrics(selectors.driver_summary(self.project), "drivers")
+
+    def test_ringkasan_counts_only_recent_non_political_mentions(self):
+        """Guards the test below: without a number to check the link against, the
+        comparison would pass vacuously."""
+        counts = [metric.contributing for _, metric in self._metrics() if metric.contributing]
+        self.assertTrue(counts)
+        self.assertEqual(set(counts), {self.COUNTED})
+
+    def test_evidence_link_opens_exactly_the_mentions_behind_the_number(self):
+        for path, metric in self._metrics():
+            if not metric.contributing:
+                continue
+            with self.subTest(metric=path):
+                ref = EvidenceRef.from_params(QueryDict(metric.evidence.to_query()))
+                resolved = resolve_evidence(self.project, ref).count()
+                self.assertEqual(
+                    resolved, metric.contributing,
+                    f"{path} shows {metric.contributing} but its link opens {resolved}",
+                )
+
+    def test_an_unreadable_since_opens_no_mentions_rather_than_all(self):
+        ref = EvidenceRef.from_params(QueryDict("bukti=driver&since=bukan-tanggal"))
+        self.assertEqual(resolve_evidence(self.project, ref).count(), 0)

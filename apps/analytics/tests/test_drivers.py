@@ -1,3 +1,5 @@
+from urllib.parse import parse_qs
+
 from django.test import TestCase
 from django.utils import timezone
 
@@ -207,6 +209,76 @@ class DriverSummaryTest(DriverTestBase):
         other = Project.objects.create(tenant=self.tenant, name="Proyek Lain")
         drivers.label(self.mention("jalan berlubang"))
         self.assertEqual(selectors.driver_summary(other)["total_negative"], 0)
+
+    def _praise_with_a_negative_attribution(self):
+        """A mention whose overall sentiment is positive but which still blames us.
+
+        `needs_driver()` labels it on purpose — a post praising the centre while
+        blaming the regency still holds a complaint worth explaining — so it can
+        carry a driver even though it is not a negative mention.
+        """
+        attribution.ensure_registry(self.project)
+        own = AttributionTarget.objects.get(
+            project=self.project, level=AttributionTarget.LEVEL_KABUPATEN
+        )
+        praise = self.mention(
+            "jalan berlubang sudah diperbaiki", Mention.SENTIMENT_POSITIVE
+        )
+        MentionAttribution.objects.create(
+            mention=praise, target=own, sentiment=Mention.SENTIMENT_NEGATIVE
+        )
+        drivers.label(praise)
+        self.assertTrue(
+            praise.drivers.exists(),
+            "prasyarat test: sebutan pujian harus ikut dilabeli",
+        )
+        return praise
+
+    def _metric_for(self, summary, driver):
+        for row in summary["drivers"]:
+            params = parse_qs(row["metric"].evidence.to_query())
+            if params.get("driver") == [str(driver.pk)]:
+                return row["metric"]
+        self.fail(f"tidak ada metrik untuk driver {driver.slug}")
+
+    def test_a_praising_mention_does_not_inflate_a_reason_share(self):
+        """The share's numerator and denominator must count the same population.
+
+        The denominator is "labelled negative mentions". Counting a labelled
+        *positive* mention in the numerator alone made a single reason read as
+        200% while its own ``method`` text says the divisor is negative mentions.
+        """
+        drivers.label(self.mention("jalan berlubang parah"))
+        self._praise_with_a_negative_attribution()
+
+        metric = self._metric_for(
+            selectors.driver_summary(self.project), self.jalan
+        )
+
+        self.assertEqual(metric.contributing, 1)
+        self.assertEqual(metric.value, 100)
+
+    def test_the_confidence_is_measured_over_the_mentions_the_share_counts(self):
+        """A political mention's driver row must not drag "Keyakinan model"."""
+        labelled = self.mention("jalan berlubang parah")
+        drivers.label(labelled)
+        expected = MentionDriver.objects.get(
+            mention=labelled, driver=self.jalan
+        ).confidence
+
+        political = self.mention("jalan berlubang parah")
+        political.is_political = True
+        political.save(update_fields=["is_political"])
+        MentionDriver.objects.create(
+            mention=political, driver=self.jalan, confidence=0.95,
+            source=MentionDriver.SOURCE_MANUAL,
+        )
+
+        metric = self._metric_for(
+            selectors.driver_summary(self.project), self.jalan
+        )
+
+        self.assertAlmostEqual(metric.confidence, expected, places=3)
 
 
 class IncidentRootCauseTest(DriverTestBase):

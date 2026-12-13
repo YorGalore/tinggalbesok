@@ -254,3 +254,135 @@ class PortalCrawlTest(SimpleTestCase):
         domain = SimpleNamespace(domain="rri.co.id", feed_url="")
         with self.assertRaises(portal_crawler.PortalCrawlError):
             portal_crawler.crawl(domain, ["Kulon Progo"])
+
+    def test_one_unreachable_article_page_keeps_the_other_items(self):
+        """One 5xx on one article page must not discard the whole portal cycle (#42).
+
+        A publisher that answers 503 for a single page cost every other item of that
+        portal, and the run was written as failed. The feed already carried each item's
+        own XML, title, description and date, so the item can survive with that.
+        """
+        feed = b"""<rss><channel>
+        <item><title>Bupati Kulon Progo buka acara</title>
+        <link>https://test.portal/berita/a</link>
+        <pubDate>Thu, 26 Nov 2026 10:46:09 +0700</pubDate></item>
+        <item><title>Bupati Kulon Progo tutup acara</title>
+        <link>https://test.portal/berita/b</link>
+        <pubDate>Thu, 26 Nov 2026 11:00:00 +0700</pubDate></item>
+        </channel></rss>"""
+        article_b = b"""<article><h1>Bupati Kulon Progo tutup acara</h1>
+        <p>Pemerintah Kabupaten Kulon Progo menutup rangkaian acara.</p></article>"""
+        spec = portal_crawler.PortalSpec(
+            "rss", "https://test.portal/rss.xml", ("https://test.portal/berita/",)
+        )
+        domain = SimpleNamespace(domain="test.portal", feed_url="")
+        with mock.patch.object(portal_crawler, "_robots_allows", return_value=True):
+            with mock.patch.object(
+                portal_crawler, "_get", side_effect=[
+                    (feed, "application/rss+xml", "https://test.portal/rss.xml"),
+                    portal_crawler.PortalCrawlError(
+                        "gagal membuka https://test.portal/berita/a: "
+                        "HTTP Error 503: Service Unavailable"
+                    ),
+                    (article_b, "text/html; charset=utf-8", "https://test.portal/berita/b"),
+                ]
+            ):
+                with mock.patch.dict(portal_crawler.PORTALS, {"test.portal": spec}):
+                    items = portal_crawler.crawl(domain, ["Bupati Kulon Progo"])
+
+        self.assertEqual(len(items), 2, "item yang halamannya gagal tetap disimpan")
+        # The failed page keeps the feed's own entry as its payload, not an empty one.
+        self.assertIn("buka acara", items[0]["_raw"])
+        self.assertIn(b"menutup rangkaian acara", items[1]["_raw"])
+
+    @mock.patch.object(portal_crawler, "_robots_allows", return_value=True)
+    @mock.patch.object(portal_crawler, "_get")
+    def test_one_article_listed_twice_is_kept_once(self, get, _robots):
+        """A feed that lists one article twice must not become two mentions (#43).
+
+        dinkes.kulonprogokab.go.id served one article twice with pubDates 2.5 minutes
+        apart. Identity hashes `posted_at`, so both copies were stored, and one article
+        was counted twice.
+        """
+        feed = b"""<rss><channel>
+        <item><title>Dinkes Kulon Progo gladi krisis kesehatan</title>
+        <link>https://test.portal/berita/a</link>
+        <pubDate>Thu, 26 Nov 2026 10:46:09 +0700</pubDate></item>
+        <item><title>Dinkes Kulon Progo gladi krisis kesehatan</title>
+        <link>https://test.portal/berita/a</link>
+        <pubDate>Thu, 26 Nov 2026 10:43:38 +0700</pubDate></item>
+        <item><title>Dinkes Kulon Progo buka layanan baru</title>
+        <link>https://test.portal/berita/b</link>
+        <pubDate>Thu, 26 Nov 2026 11:00:00 +0700</pubDate></item>
+        </channel></rss>"""
+        get.return_value = (feed, "application/rss+xml", "https://test.portal/rss.xml")
+        spec = portal_crawler.PortalSpec(
+            "rss", "https://test.portal/rss.xml", ("https://test.portal/berita/",)
+        )
+        domain = SimpleNamespace(domain="test.portal", feed_url="")
+        with mock.patch.dict(portal_crawler.PORTALS, {"test.portal": spec}):
+            items = portal_crawler.crawl(domain, ["Dinkes Kulon Progo"])
+
+        self.assertEqual(
+            [item["link"] for item in items],
+            ["https://test.portal/berita/a", "https://test.portal/berita/b"],
+        )
+
+
+class PortalGetRetryTest(SimpleTestCase):
+    """A 5xx is a hiccup and deserves one more try; a 4xx is an answer (#42)."""
+
+    @staticmethod
+    def _response(payload=b"<rss/>", url="https://test.portal/rss.xml"):
+        response = mock.MagicMock()
+        response.headers.get.return_value = "application/rss+xml"
+        response.read.return_value = payload
+        response.geturl.return_value = url
+        opener = mock.MagicMock()
+        opener.__enter__.return_value = response
+        opener.__exit__.return_value = False
+        return opener
+
+    @staticmethod
+    def _http_error(code, reason):
+        return portal_crawler.urllib.error.HTTPError(
+            "https://test.portal/rss.xml", code, reason, {}, None
+        )
+
+    @mock.patch.object(portal_crawler.time, "sleep")
+    @mock.patch.object(portal_crawler.urllib.request, "urlopen")
+    def test_a_503_is_tried_again_and_succeeds(self, urlopen, _sleep):
+        urlopen.side_effect = [
+            self._http_error(503, "Service Unavailable"),
+            self._response(b"<rss><channel/></rss>"),
+        ]
+
+        payload, _content_type, _final_url = portal_crawler._get(
+            "https://test.portal/rss.xml"
+        )
+
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(payload, b"<rss><channel/></rss>")
+
+    @mock.patch.object(portal_crawler.time, "sleep")
+    @mock.patch.object(portal_crawler.urllib.request, "urlopen")
+    def test_a_404_is_an_answer_and_is_not_retried(self, urlopen, _sleep):
+        urlopen.side_effect = [self._http_error(404, "Not Found")]
+
+        with self.assertRaises(portal_crawler.PortalCrawlError):
+            portal_crawler._get("https://test.portal/missing")
+
+        self.assertEqual(urlopen.call_count, 1)
+
+    @mock.patch.object(portal_crawler.time, "sleep")
+    @mock.patch.object(portal_crawler.urllib.request, "urlopen")
+    def test_a_5xx_that_keeps_failing_still_raises(self, urlopen, _sleep):
+        urlopen.side_effect = [
+            self._http_error(503, "Service Unavailable"),
+            self._http_error(503, "Service Unavailable"),
+        ]
+
+        with self.assertRaises(portal_crawler.PortalCrawlError):
+            portal_crawler._get("https://test.portal/rss.xml")
+
+        self.assertEqual(urlopen.call_count, 2, "percobaan ulang terbatas, bukan tak terbatas")

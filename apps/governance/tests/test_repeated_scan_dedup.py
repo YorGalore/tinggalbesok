@@ -23,7 +23,7 @@ from django.test import TestCase
 from apps.analytics.identity import source_identity_for
 from apps.analytics.models import Mention
 from apps.core.models import Platform, Project, Tenant
-from apps.governance import scraping
+from apps.governance import portal_crawler, scraping
 from apps.governance.models import MonitoringKeyword, MonitoredDomain
 
 
@@ -130,6 +130,41 @@ class RepeatedScanDeduplicatesTest(TestCase):
         self.assertEqual(first["new_mentions"], 1)
         self.assertEqual(second["new_mentions"], 0)
         self.assertEqual(Mention.objects.filter(project=self.project).count(), 1)
+
+    def test_article_recovery_keeps_the_original_mention_and_payload(self):
+        self.domain.adapter = "portal-rss"
+        url = "https://uji.portal/berita/pasar"
+        spec = portal_crawler.PortalSpec(
+            "rss", self.domain.feed_url, ("https://uji.portal/berita/",)
+        )
+        feed = (FEED_WITH_DATES, "application/rss+xml", self.domain.feed_url)
+        article = (
+            b"<article><h1>Bupati Kulon Progo tinjau pasar rakyat</h1>"
+            b"<p>Artikel lengkap tentang harga sembako di pasar.</p></article>",
+            "text/html", url,
+        )
+        with (
+            mock.patch.dict(portal_crawler.PORTALS, {self.domain.domain: spec}),
+            mock.patch.object(portal_crawler, "_robots_allows", return_value=True),
+            mock.patch.object(portal_crawler, "_get", side_effect=[
+                feed, portal_crawler.PortalCrawlError("HTTP 503"), feed, article,
+            ]),
+        ):
+            first = self._scan()
+            self.assertEqual(first["new_mentions"], 1)
+            mention = Mention.objects.get(project=self.project, source_url=url)
+            payload = mention.raw_payload
+            self.assertIn("Harga sembako stabil menurut warga", payload.payload)
+            captured = (mention.collected_at, mention.payload_checksum, payload.payload)
+            second = self._scan()
+
+        self.assertEqual(second["new_mentions"], 0)
+        self.assertEqual(Mention.objects.filter(project=self.project).count(), 1)
+        mention.refresh_from_db()
+        self.assertEqual(
+            (mention.collected_at, mention.payload_checksum, mention.raw_payload.payload),
+            captured,
+        )
 
     def test_identity_does_not_depend_on_collection_time(self):
         """Stated directly, because it is the property the whole file protects."""

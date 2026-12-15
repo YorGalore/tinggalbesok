@@ -166,6 +166,21 @@ def run_scan(project, platform, domains, keywords):
         domain.last_tested_at = timezone.now()
         domain.save(update_fields=["status", "last_tested_at"])
 
+        # The same article URL can yield a feed entry on one scan and a full
+        # article on the next. Reuse the first capture within this news source
+        # before falling back to the existing content-based identity.
+        articles_by_url = {}
+        existing = Mention.objects.filter(
+            project=project,
+            platform=platform,
+            author_handle=domain.domain,
+            content_type=Mention.CONTENT_POST,
+            is_scraped=True,
+            source_url__in={item["link"] for item in items if item["link"]},
+        ).order_by("pk")
+        for mention in existing:
+            articles_by_url.setdefault(mention.source_url, mention)
+
         for item in items:
             if not item["link"]:
                 continue
@@ -177,62 +192,53 @@ def run_scan(project, platform, domains, keywords):
             if matched_keyword is None:
                 continue
 
-            classification = classifier.classify(haystack)
-            author, _ = Author.objects.get_or_create(
-                platform=platform,
-                handle=domain.domain,
-                defaults={"display_name": domain.domain},
-            )
-            # Hash the value that will actually be stored, not the untruncated text:
-            # the backfill migration can only read what is on the row.
-            snippet = f"{item['title']}. {body or item['description']}"[:8000]
-            # The feed's stated date, or `None` when it stated none. The identity is
-            # computed from this value so repeated scans of the same undated article
-            # agree; a display value is substituted *afterwards*, when the row is
-            # written. Using `now()` here instead was the bug that produced two rows for
-            # one kominfo article on 21 October 2026.
-            posted_at = item.get("posted_at")
-            identity = source_identity_for(
-                external_id=None,
-                platform_slug=platform.slug,
-                author_handle=domain.domain,
-                posted_at=posted_at,
-                content_snippet=snippet,
-            )
-            # Scoped to the project. A global source_url lookup is what made the
-            # second tenant lose the article to the first tenant's row (F-03). The
-            # `#pantau-comment-` fragment added by `comment_crawler` is part of the
-            # stored snippet/url and must never be canonicalised away: removing it
-            # would make every comment collide with its parent post.
-            mention, created = Mention.objects.get_or_create(
-                project=project,
-                source_identity=identity,
-                defaults={
-                    "platform": platform,
-                    "author": author,
-                    "author_handle": domain.domain,
-                    "content_snippet": snippet,
-                    "sentiment": classification.sentiment,
-                    "sentiment_confidence": classification.confidence,
-                    "sentiment_model": classification.model_version,
-                    "emotion": (
-                        classification.emotions[0]
-                        if classification.emotions else _emotion_for_sentiment(classification.sentiment)
-                    ),
-                    "emotion_labels": classification.emotions,
-                    # Display value only. `posted_at` was used for the identity above and
-                    # may be `None`; the column is non-null, so a value is supplied here
-                    # for the UI. This is why the two must stay separate: the identity
-                    # has to be stable across scans, the display value has to exist.
-                    "posted_at": posted_at or timezone.now(),
-                    "collected_at": timezone.now(),
-                    "collector": platform.method or "",
-                    "source_url": item["link"],
-                    "is_political": False,
-                    "matched_keyword": matched_keyword.keyword,
-                    "is_scraped": True,
-                },
-            )
+            mention = articles_by_url.get(item["link"])
+            created = False
+            if mention is None:
+                classification = classifier.classify(haystack)
+                author, _ = Author.objects.get_or_create(
+                    platform=platform,
+                    handle=domain.domain,
+                    defaults={"display_name": domain.domain},
+                )
+                # Hash the stored snippet and the source's stated date. Substituting
+                # the scan time before hashing would duplicate undated articles.
+                snippet = f"{item['title']}. {body or item['description']}"[:8000]
+                posted_at = item.get("posted_at")
+                identity = source_identity_for(
+                    external_id=None,
+                    platform_slug=platform.slug,
+                    author_handle=domain.domain,
+                    posted_at=posted_at,
+                    content_snippet=snippet,
+                )
+                mention, created = Mention.objects.get_or_create(
+                    project=project,
+                    source_identity=identity,
+                    defaults={
+                        "platform": platform,
+                        "author": author,
+                        "author_handle": domain.domain,
+                        "content_snippet": snippet,
+                        "sentiment": classification.sentiment,
+                        "sentiment_confidence": classification.confidence,
+                        "sentiment_model": classification.model_version,
+                        "emotion": (
+                            classification.emotions[0]
+                            if classification.emotions else _emotion_for_sentiment(classification.sentiment)
+                        ),
+                        "emotion_labels": classification.emotions,
+                        # Use the scan time only for display, never for identity.
+                        "posted_at": posted_at or timezone.now(),
+                        "collected_at": timezone.now(),
+                        "collector": platform.method or "",
+                        "source_url": item["link"],
+                        "is_political": False,
+                        "matched_keyword": matched_keyword.keyword,
+                        "is_scraped": True,
+                    },
+                )
+                articles_by_url[item["link"]] = mention
             # Payload capture is keyed on "does this row have one yet", not on "was this
             # row just created". The two differ for every mention collected before
             # `0026`: those rows have no payload and never will unless a later scan

@@ -6,7 +6,7 @@ from django.test import RequestFactory, TestCase
 from django.utils import timezone
 from openpyxl import load_workbook
 
-from apps.analytics.exports import BATCH_SIZE, iter_export_rows
+from apps.analytics.exports import BATCH_SIZE, iter_export_rows, rows_to_csv, rows_to_xlsx
 from apps.analytics.models import Mention
 from apps.core.models import AnalystProfile, Platform, Project, Tenant
 
@@ -213,9 +213,35 @@ class ExportProvenanceTest(TestCase):
         with self.assertNumQueries(3):
             list(iter_export_rows(Mention.objects.all(), max_rows=10000, batch_size=BATCH_SIZE))
 
-    def test_csv_export_header_matches_row_width(self):
-        from apps.analytics.exports import rows_to_csv
+    def test_csv_exports_formula_like_text_as_text(self):
+        from apps.analytics.exports import HEADERS
 
+        self._mention(
+            author_handle="@warga", content_snippet="  =1+1",
+            matched_keyword="jalan, rusak", payload_checksum="abc123",
+        )
+        rows = csv.DictReader(StringIO("".join(rows_to_csv(iter_export_rows(Mention.objects.all())))))
+        row = next(rows)
+        self.assertEqual(rows.fieldnames, HEADERS)
+        self.assertEqual(row["author"], "'@warga")
+        self.assertEqual(row["content"], "'  =1+1")
+        self.assertEqual(row["matched_keyword"], "jalan, rusak")
+        self.assertEqual(row["payload_checksum"], "abc123")
+        self.assertEqual(row["collected_at"], "")
+
+    def test_xlsx_keeps_formula_like_content_in_a_string_cell(self):
+        from apps.analytics.exports import HEADERS
+
+        self._mention(content_snippet="=1+1", payload_checksum="abc123")
+        workbook = load_workbook(BytesIO(rows_to_xlsx(iter_export_rows(Mention.objects.all()))))
+        cells = next(workbook.active.iter_rows(min_row=2, max_row=2))
+        row = dict(zip(HEADERS, cells))
+        self.assertEqual(row["content"].data_type, "s")
+        self.assertEqual(row["content"].value, "=1+1")
+        self.assertEqual(row["payload_checksum"].value, "abc123")
+        self.assertIsNone(row["collected_at"].value)
+
+    def test_csv_export_header_matches_row_width(self):
         self._mention(author_handle="@csv")
         body = "".join(rows_to_csv(iter_export_rows(Mention.objects.all())))
         lines = list(csv.reader(StringIO(body)))

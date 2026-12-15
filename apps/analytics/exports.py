@@ -6,6 +6,7 @@ import csv
 from io import BytesIO, StringIO
 
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
 
 MAX_ROWS_DEFAULT = 10000
 BATCH_SIZE = 100
@@ -61,6 +62,17 @@ def _stringify(value):
     return str(value)
 
 
+def _csv_text(value):
+    # CSV has no cell types. Quoting a field alone does not stop a spreadsheet
+    # from interpreting the contents as a formula when it opens the file.
+    if isinstance(value, str) and (
+        value.startswith(("\t", "\r", "\n"))
+        or value.lstrip().startswith(("=", "+", "-", "@", "＝", "＋", "－", "＠"))
+    ):
+        return "'" + value
+    return value
+
+
 def rows_to_csv(rows):
     buffer = StringIO()
     writer = csv.writer(buffer)
@@ -69,7 +81,7 @@ def rows_to_csv(rows):
     buffer.seek(0)
     buffer.truncate(0)
     for row in rows:
-        writer.writerow(row)
+        writer.writerow(_csv_text(value) for value in row)
         yield buffer.getvalue()
         buffer.seek(0)
         buffer.truncate(0)
@@ -80,7 +92,15 @@ def rows_to_xlsx(rows):
     sheet = workbook.create_sheet("mentions")
     sheet.append(HEADERS)
     for row in rows:
-        sheet.append(row)
+        cells = []
+        for value in row:
+            if isinstance(value, str):
+                cell = WriteOnlyCell(sheet, value=value)
+                cell.data_type = "s"
+                cells.append(cell)
+            else:
+                cells.append(value)
+        sheet.append(cells)
     stream = BytesIO()
     workbook.save(stream)
     return stream.getvalue()

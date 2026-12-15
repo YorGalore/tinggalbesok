@@ -362,6 +362,18 @@ def shortlist_candidates(project, since=None, window_days=DEFAULT_WINDOW_DAYS):
     return candidates
 
 
+def supporting_mentions(incident):
+    """The mentions behind an incident's numbers, scoped to its own project.
+
+    `refresh_candidates` stores the exact set it counted in `incident.mentions`, so
+    this reads that set back instead of re-running the detection query: a window
+    that moves with the clock would never match the number recorded at detection.
+    A mention removed since then shows up as a gap between this count and
+    `mention_count`, which the page should show rather than hide.
+    """
+    return incident.mentions.filter(project_id=incident.project_id)
+
+
 @transaction.atomic
 def refresh_candidates(project, since=None, window_days=DEFAULT_WINDOW_DAYS):
     """Upsert candidate incidents for a project, returning the touched incidents.

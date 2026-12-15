@@ -1,14 +1,16 @@
+import re
 from datetime import timedelta
+from html import unescape
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.analytics import incidents
+from apps.analytics import escalation, incidents
 from apps.analytics.models import (
-    Category, Incident, IncidentEvent, Issue, IssueLabel, Mention, OPD,
-    SubCategory,
+    AttributionTarget, Category, Incident, IncidentEvent, Issue, IssueLabel,
+    Mention, MentionAttribution, OPD, SubCategory,
 )
 from apps.core.models import AnalystProfile, Platform, Project, Province, Regency, Tenant
 
@@ -415,3 +417,111 @@ class IncidentRefreshTriggerTest(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Incident.objects.filter(project=self.project).count(), 1)
+
+
+class IncidentSignalLinkTest(TestCase):
+    """The "Lihat →" link beside each escalation signal must carry the incident (#26).
+
+    It used to render only ``?bukti=<kind>``, which opens every mention in the
+    project rather than the mentions the signal measured.
+    """
+
+    def setUp(self):
+        tenant = Tenant.objects.create(name="Instansi A")
+        self.project = Project.objects.create(tenant=tenant, name="Proyek A")
+        user = get_user_model().objects.create_user(username="analis", password="rahasia123")
+        AnalystProfile.objects.update_or_create(
+            user=user, defaults={"tenant": tenant, "role": AnalystProfile.ROLE_ANALYST},
+        )
+        self.client.force_login(user)
+        platform = Platform.objects.create(slug="x", display_name="X")
+        self.incident = Incident.objects.create(
+            project=self.project, title="Jalan Rusak", severity=Incident.SEVERITY_LOW,
+        )
+        for hours in (1, 2, 3):
+            self.incident.mentions.add(Mention.objects.create(
+                project=self.project, platform=platform, author_handle="@warga",
+                content_snippet="jalan berlubang", sentiment=Mention.SENTIMENT_NEGATIVE,
+                posted_at=timezone.now() - timedelta(hours=hours),
+            ))
+        escalation.assess_incident(self.incident)
+
+    def test_signal_links_carry_the_incident(self):
+        response = self.client.get(
+            reverse("analytics:insiden_detail", args=[self.incident.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, f"?bukti=mention&amp;incident={self.incident.pk}&amp;since="
+        )
+        self.assertNotContains(response, '?bukti=mention"')
+
+    def _mention(self, project, handle, sentiment=Mention.SENTIMENT_NEUTRAL):
+        return Mention.objects.create(
+            project=project, platform=Platform.objects.get(slug="x"),
+            author_handle=handle, content_snippet="jalan berlubang",
+            sentiment=sentiment, posted_at=timezone.now() - timedelta(minutes=5),
+        )
+
+    def _link(self, response, kind):
+        hrefs = re.findall(r'href="([^"]+)"', response.content.decode())
+        return next(unescape(href) for href in hrefs if f"?bukti={kind}&" in href)
+
+    def test_attribution_link_uses_the_incidents_project_and_attribution_sentiment(self):
+        second = Project.objects.create(tenant=self.project.tenant, name="Proyek B")
+        incident = Incident.objects.create(project=second, title="Insiden di proyek B")
+        member = self._mention(second, "@neutral_member")
+        wrong_project = self._mention(self.project, "@other_project")
+        foreign = self._mention(
+            Project.objects.create(tenant=Tenant.objects.create(name="Instansi B"), name="Lain"),
+            "@foreign_member",
+        )
+        incident.mentions.add(member, wrong_project, foreign)
+        target = AttributionTarget.objects.create(project=second, name="Dinas PU")
+        for mention in (member, wrong_project, foreign):
+            MentionAttribution.objects.create(
+                mention=mention, target=target, sentiment=Mention.SENTIMENT_NEGATIVE,
+            )
+        detail = self.client.get(reverse("analytics:insiden_detail", args=[incident.pk]))
+        feed = self.client.get(self._link(detail, "attribution"))
+        self.assertEqual(feed.context["page_obj"].paginator.count, 1)
+        self.assertContains(feed, "@neutral_member")
+        for response in (detail, feed):
+            self.assertNotContains(response, "@other_project")
+            self.assertNotContains(response, "@foreign_member")
+        self.assertEqual(detail.context["attribution"]["total"], 1)
+
+        export_url = reverse("analytics:export_mentions")
+        csv = self.client.get(f"{export_url}?{feed.context['export_query']}format=csv")
+        text = b"".join(csv.streaming_content).decode()
+        self.assertIn("@neutral_member", text)
+        self.assertNotIn("@other_project", text)
+        self.assertNotIn("@foreign_member", text)
+
+        assessment = escalation.assess_incident(incident, window_days=1 / 24)
+        velocity = next(signal for signal in assessment.signals if signal["key"] == "velocity")
+        self.assertEqual(velocity["raw"], 1.0)
+
+    def test_pagination_keeps_the_incident_scope(self):
+        self.incident.mentions.add(*[
+            self._mention(self.project, f"@member{i}") for i in range(25)
+        ])
+        self._mention(self.project, "@not_in_incident")
+        escalation.assess_incident(self.incident)
+        detail = self.client.get(reverse("analytics:insiden_detail", args=[self.incident.pk]))
+        feed_url = self._link(detail, "mention")
+        feed = self.client.get(feed_url)
+        href = re.search(r'href="(\?page=2[^\"]*)"', feed.content.decode()).group(1)
+        second_page = self.client.get(reverse("analytics:feed") + unescape(href))
+        self.assertEqual(second_page.context["page_obj"].paginator.count, 28)
+        self.assertNotContains(second_page, "@not_in_incident")
+        self.assertContains(feed, 'type="hidden" name="incident"')
+
+    def test_legacy_assessment_does_not_link_to_unscoped_evidence(self):
+        assessment = self.incident.escalations.latest("computed_at")
+        for signal in assessment.signals:
+            signal["evidence_params"] = {}
+        assessment.save(update_fields=["signals"])
+        detail = self.client.get(reverse("analytics:insiden_detail", args=[self.incident.pk]))
+        self.assertNotContains(detail, "?bukti=mention")
+        self.assertContains(detail, "Bukti belum tertaut")

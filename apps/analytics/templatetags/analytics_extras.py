@@ -5,6 +5,7 @@ from django.utils.html import conditional_escape
 from django.utils.safestring import mark_safe
 
 from apps.analytics.briefs import DRAFT_BANNER
+from apps.analytics.metrics import EvidenceRef
 
 register = template.Library()
 
@@ -12,6 +13,21 @@ register = template.Library()
 @register.filter
 def get_item(dictionary, key):
     return dictionary.get(key, "")
+
+
+@register.filter
+def evidence_query(signal):
+    """Querystring for an escalation signal's "Lihat" link, parameters included.
+
+    Signals are stored as JSON on the assessment, so they carry the evidence kind
+    and its parameters but not an `EvidenceRef`. Rendering only the kind would open
+    every mention in the project instead of the ones the signal measured.
+    """
+    kind = signal.get("evidence_kind")
+    params = signal.get("evidence_params") or {}
+    if not kind or not all(params.get(key) for key in ("incident", "since", "until")):
+        return ""
+    return EvidenceRef(kind, params).to_query()
 
 
 @register.filter

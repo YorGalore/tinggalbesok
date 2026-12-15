@@ -268,7 +268,7 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
                 method="tidak ada atribusi pada periode ini",
                 evidence=EvidenceRef(
                     "attribution",
-                    {"own_government": "1", "sentiment": sentiment, **window},
+                    {"own_government": "1", "attribution_sentiment": sentiment, **window},
                 ),
             ),
             "sentiment": sentiment,
@@ -319,7 +319,7 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
                     ),
                     evidence=EvidenceRef(
                         "attribution",
-                        {"target": entity["id"], "sentiment": sentiment, **window},
+                        {"target": entity["id"], "attribution_sentiment": sentiment, **window},
                     ),
                     contributing=entity["count"],
                     confidence=e_conf,
@@ -341,7 +341,7 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
                 ),
                 evidence=EvidenceRef(
                     "attribution",
-                    {"level": bucket["level"], "sentiment": sentiment, **window},
+                    {"level": bucket["level"], "attribution_sentiment": sentiment, **window},
                 ),
                 contributing=bucket["count"],
                 confidence=confidence,
@@ -366,7 +366,7 @@ def attribution_summary(project, days=30, sentiment=Mention.SENTIMENT_NEGATIVE):
         ),
         evidence=EvidenceRef(
             "attribution",
-            {"own_government": "1", "sentiment": sentiment, **window},
+            {"own_government": "1", "attribution_sentiment": sentiment, **window},
         ),
         contributing=own_count,
         confidence=own_conf,
@@ -1763,7 +1763,7 @@ def incident_detail(request, incident_id):
         scope_to_tenant(
             Incident.objects.select_related("assigned_opd", "regency", "issue"), request
         )
-        .prefetch_related("events", "mentions__platform")
+        .prefetch_related("events")
         .filter(pk=incident_id)
         .first()
     )
@@ -1799,9 +1799,13 @@ def incident_attribution(incident):
     suggested assignment, so the board proposes the dinas the public is naming
     rather than leaving an operator to infer it from the incident title.
     """
+    from .incidents import supporting_mentions
+
     rows = (
         MentionAttribution.objects.filter(
-            mention__incidents=incident, sentiment=Mention.SENTIMENT_NEGATIVE
+            mention__in=supporting_mentions(incident),
+            target__project_id=incident.project_id,
+            sentiment=Mention.SENTIMENT_NEGATIVE,
         )
         .select_related("target", "target__opd", "target__parent")
     )
@@ -1835,7 +1839,11 @@ def incident_attribution(incident):
                 ),
                 evidence=EvidenceRef(
                     "attribution",
-                    {"target": target.id, "sentiment": Mention.SENTIMENT_NEGATIVE},
+                    {
+                        "incident": incident.id,
+                        "target": target.id,
+                        "attribution_sentiment": Mention.SENTIMENT_NEGATIVE,
+                    },
                 ),
                 contributing=entry["count"],
                 confidence=confidence,

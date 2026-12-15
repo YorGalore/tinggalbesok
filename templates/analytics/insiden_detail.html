@@ -192,9 +192,13 @@
               <td class="mono">{% if signal.available %}{{ signal.raw }}{% else %}—{% endif %}</td>
               <td class="mono">{% if signal.available %}{{ signal.contribution }}{% else %}tidak ada data{% endif %}</td>
               <td>
-                {% if signal.evidence_kind %}
-                <a class="mono-link" href="{% url 'analytics:feed' %}?bukti={{ signal.evidence_kind }}">Lihat →</a>
+                {% with evidence=signal|evidence_query %}
+                {% if evidence %}
+                <a class="mono-link" href="{% url 'analytics:feed' %}?{{ evidence }}">{% if signal.key == 'influencer' %}Lihat percakapan{% else %}Lihat periode ini{% endif %}</a>
+                {% elif signal.evidence_kind %}
+                <span class="pantau-muted">Bukti belum tertaut</span>
                 {% endif %}
+                {% endwith %}
               </td>
             </tr>
             {% if signal.note %}

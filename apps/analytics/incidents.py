@@ -371,7 +371,7 @@ def supporting_mentions(incident):
     A mention removed since then shows up as a gap between this count and
     `mention_count`, which the page should show rather than hide.
     """
-    return incident.mentions.filter(project=incident.project)
+    return incident.mentions.filter(project_id=incident.project_id)
 
 
 @transaction.atomic

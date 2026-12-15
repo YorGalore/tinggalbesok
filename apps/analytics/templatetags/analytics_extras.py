@@ -24,9 +24,10 @@ def evidence_query(signal):
     every mention in the project instead of the ones the signal measured.
     """
     kind = signal.get("evidence_kind")
-    if not kind:
+    params = signal.get("evidence_params") or {}
+    if not kind or not all(params.get(key) for key in ("incident", "since", "until")):
         return ""
-    return EvidenceRef(kind, signal.get("evidence_params") or {}).to_query()
+    return EvidenceRef(kind, params).to_query()
 
 
 @register.filter

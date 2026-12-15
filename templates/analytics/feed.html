@@ -28,6 +28,9 @@
       </span>
     </div>
     <form method="get" class="feed-filter-form">
+      {% for key, value in evidence_params.items %}
+      <input type="hidden" name="{{ key }}" value="{{ value }}">
+      {% endfor %}
       <label class="feed-field">
         <span>Platform</span>
         <select class="pantau-input" name="platform">
@@ -39,7 +42,7 @@
       </label>
       <label class="feed-field">
         <span>Sentimen</span>
-        <select class="pantau-input" name="sentiment">
+        <select class="pantau-input" name="sentiment"{% if evidence_params.sentiment %} disabled{% endif %}>
           <option value="">Semua sentimen</option>
           {% for key, label in sentiment_choices %}
           <option value="{{ key }}" {% if filters.sentiment == key %}selected{% endif %}>{{ label }}</option>
@@ -56,7 +59,7 @@
       </label>
       <label class="feed-field">
         <span>Jenis konten</span>
-        <select class="pantau-input" name="content_type">
+        <select class="pantau-input" name="content_type"{% if evidence_params.content_type %} disabled{% endif %}>
           <option value="">Semua jenis</option>
           {% for key, label in content_type_choices %}
           <option value="{{ key }}" {% if filters.content_type == key %}selected{% endif %}>{{ label }}</option>

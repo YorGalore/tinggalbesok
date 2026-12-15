@@ -491,6 +491,13 @@ class IncidentSignalLinkTest(TestCase):
             self.assertNotContains(response, "@foreign_member")
         self.assertEqual(detail.context["attribution"]["total"], 1)
 
+        export_url = reverse("analytics:export_mentions")
+        csv = self.client.get(f"{export_url}?{feed.context['export_query']}format=csv")
+        text = b"".join(csv.streaming_content).decode()
+        self.assertIn("@neutral_member", text)
+        self.assertNotIn("@other_project", text)
+        self.assertNotIn("@foreign_member", text)
+
         assessment = escalation.assess_incident(incident, window_days=1 / 24)
         velocity = next(signal for signal in assessment.signals if signal["key"] == "velocity")
         self.assertEqual(velocity["raw"], 1.0)

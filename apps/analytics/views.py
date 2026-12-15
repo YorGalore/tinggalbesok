@@ -1,5 +1,5 @@
 import json
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required, login_required
@@ -24,7 +24,7 @@ from . import (
     attribution, briefs, drivers, escalation, exports, incidents, media_report_pdf,
     selectors, taxonomy,
 )
-from .metrics import EvidenceRef, resolve_evidence
+from .metrics import EvidenceRef, incident_pk, resolve_evidence
 from .models import (
     ActorSentimentAssessment, AttributionTarget, BrowserPushSubscription, DailyBrief,
     DailyBriefIssue, Issue, IssueMergeHistory, LabelCorrection, Mention,
@@ -94,9 +94,7 @@ def _filtered_mentions(queryset, params):
     return queryset, filters
 
 
-def _filter_query_string(filters):
-    from urllib.parse import urlencode
-
+def _filter_query_string(filters, evidence_ref=None):
     query = {
         "platform": filters["platform"],
         "sentiment": filters["sentiment"],
@@ -106,7 +104,52 @@ def _filter_query_string(filters):
         "from": filters["date_from"],
         "to": filters["date_to"],
     }
-    return urlencode({key: value for key, value in query.items() if value})
+    return urlencode(_evidence_query_params(evidence_ref) | {
+        key: value for key, value in query.items() if value
+    })
+
+
+def _evidence_query_params(ref):
+    if ref is None:
+        return {}
+    params = {"bukti": ref.kind, **ref.params}
+    if ref.kind == "attribution" and "attribution_sentiment" not in params:
+        legacy_sentiment = params.pop("sentiment", None)
+        if legacy_sentiment:
+            params["attribution_sentiment"] = legacy_sentiment
+    return params
+
+
+def _apply_evidence(queryset, request):
+    """Resolve incident links in the incident's project, never a foreign tenant."""
+    params = request.GET
+    ref = EvidenceRef.from_params(params)
+    if ref is not None and "incident" in ref.params:
+        from .models import Incident
+
+        project_id = (
+            scope_to_tenant(Incident.objects.all(), request)
+            .filter(pk=incident_pk(ref.params["incident"]))
+            .values_list("project_id", flat=True)
+            .first()
+        )
+    else:
+        project = get_active_project(request)
+        project_id = project.pk if project else None
+
+    if ref is None:
+        return queryset, params, ref, project_id
+    if (
+        ref.kind == "attribution" and "sentiment" in ref.params
+        and "attribution_sentiment" not in ref.params
+    ):
+        params = params.copy()
+        params.pop("sentiment", None)
+
+    if project_id is None:
+        return queryset.none(), params, ref, project_id
+    evidence_ids = resolve_evidence(project_id, ref).values("pk")
+    return queryset.filter(pk__in=evidence_ids), params, ref, project_id
 
 
 @require_page("export")
@@ -115,13 +158,14 @@ def export_mentions(request):
     queryset = scope_to_tenant(
         Mention.objects.select_related("platform"), request
     )
-    queryset, filters = _filtered_mentions(queryset, request.GET)
+    queryset, params, evidence_ref, _project_id = _apply_evidence(queryset, request)
+    queryset, filters = _filtered_mentions(queryset, params)
     rows = exports.iter_export_rows(queryset, max_rows=_export_max_rows())
     stamp = timezone.now().strftime("%Y%m%d-%H%M")
     record_audit_entry(
         actor_label=request.user.get_full_name() or request.user.username,
         action=f"Mengekspor sebutan {fmt.upper()}",
-        target=_filter_query_string(filters) or "tanpa filter",
+        target=_filter_query_string(filters, evidence_ref) or "tanpa filter",
     )
 
     if fmt == "xlsx":
@@ -147,7 +191,6 @@ def feed(request):
     any metric on any screen resolves here, through the one shared resolver, so a
     number can never link to evidence its own definition does not reproduce.
     """
-    project = get_active_project(request)
     mentions = scope_to_tenant(
         # `province`/`regency` are joined because the evidence panel renders the
         # location row when it exists. Without the join, a page of 25 located mentions
@@ -176,16 +219,12 @@ def feed(request):
         request,
     ).order_by("-posted_at")
 
-    evidence_ref = EvidenceRef.from_params(request.GET)
-    if evidence_ref is not None and project is not None:
-        evidence_ids = resolve_evidence(project, evidence_ref).values("pk")
-        mentions = mentions.filter(pk__in=evidence_ids)
-
-    mentions, filters = _filtered_mentions(mentions, request.GET)
+    mentions, params, evidence_ref, project_id = _apply_evidence(mentions, request)
+    mentions, filters = _filtered_mentions(mentions, params)
 
     paginator = Paginator(mentions, 25)
     page = paginator.get_page(request.GET.get("page"))
-    filter_query = _filter_query_string(filters)
+    filter_query = _filter_query_string(filters, evidence_ref)
     return render(request, "analytics/feed.html", {
         "active_nav": "feed",
         "page_obj": page,
@@ -196,9 +235,10 @@ def feed(request):
         "filter_query": filter_query,
         "export_query": f"{filter_query}&" if filter_query else "",
         "evidence_ref": evidence_ref,
+        "evidence_params": _evidence_query_params(evidence_ref),
         "attribution_targets": (
-            AttributionTarget.objects.filter(project=project, is_active=True)
-            .order_by("name") if project else []
+            AttributionTarget.objects.filter(project_id=project_id, is_active=True)
+            .order_by("name") if project_id else []
         ),
     })
 
@@ -732,7 +772,7 @@ def insiden_detail(request, incident_id):
         "active_nav": "insiden",
         "incident": incident,
         "events": incident.events.all(),
-        "related_mentions": incident.mentions.all()[:20],
+        "related_mentions": incidents.supporting_mentions(incident)[:20],
         "opds": OPD.objects.filter(project=incident.project, is_active=True),
         "status_choices": Incident.STATUS_CHOICES,
         "allowed_status_choices": allowed_status_choices,

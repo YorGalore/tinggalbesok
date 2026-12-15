@@ -17,7 +17,7 @@ can actually enforce, rather than a claim in a slide.
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils.dateparse import parse_datetime
 
 # Below this, a model's label is weak enough that a reviewer should look before
@@ -127,6 +127,15 @@ def _resolve_mention(project, params):
     return qs
 
 
+def incident_pk(value):
+    """Resolve only positive IDs that fit a database bigint."""
+    text = str(value)
+    if not (text.isascii() and text.isdecimal() and len(text) <= 19):
+        return None
+    number = int(text)
+    return number if 0 < number <= 2**63 - 1 else None
+
+
 def _apply_scope(qs, params):
     """Narrow to the mentions a metric counted over.
 
@@ -151,10 +160,11 @@ def _apply_scope(qs, params):
             qs = qs.filter(**{lookup: moment})
     if params.get("non_political"):
         qs = qs.filter(is_political=False)
-    if params.get("incident"):
-        if not str(params["incident"]).isdigit():
-            return Mention.objects.none()
-        qs = qs.filter(incidents__id=params["incident"])
+    if "incident" in params:
+        pk = incident_pk(params["incident"])
+        if pk is None:
+            return qs.none()
+        qs = qs.filter(incidents__pk=pk, incidents__project_id=F("project_id"))
     return qs
 
 
@@ -167,15 +177,16 @@ def _resolve_attribution(project, params):
     # One filter() call, so every condition applies to the same attribution row.
     # Separate calls would let a post that praises PU and blames someone else
     # count as "negative about PU".
-    match = Q()
+    match = Q(attributions__target__project=project)
     if params.get("target"):
         match &= Q(attributions__target_id=params["target"])
     if params.get("level"):
         match &= Q(attributions__target__level=params["level"])
     if params.get("own_government"):
         match &= own_government_q()
-    if params.get("sentiment"):
-        match &= Q(attributions__sentiment=params["sentiment"])
+    sentiment = params.get("attribution_sentiment") or params.get("sentiment")
+    if sentiment:
+        match &= Q(attributions__sentiment=sentiment)
     return qs.filter(match).distinct()
 
 
@@ -235,8 +246,8 @@ RESOLVERS = {
     ),
     "attribution": Resolver(
         params=(
-            "target", "level", "sentiment", "own_government", "since", "non_political",
-            "incident",
+            "target", "level", "sentiment", "attribution_sentiment", "own_government",
+            "since", "non_political", "incident",
         ),
         fn=_resolve_attribution,
     ),

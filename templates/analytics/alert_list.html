@@ -1,0 +1,141 @@
+{% extends "core/base_dashboard.html" %}
+{% block title %}Daftar Peringatan{% endblock %}
+{% block content %}
+<div class="incident-head">
+  <div class="incident-head-titles">
+    <span class="incident-eyebrow">Manajemen Alert &amp; Siklus Tanggap</span>
+    <h1 class="pantau-page-title">Daftar Peringatan</h1>
+  </div>
+</div>
+
+<div class="incident-kpi-strip">
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Baru</div>
+    <div class="incident-kpi-value{% if status_counts.new %} is-critical{% endif %}">{{ status_counts.new }}</div>
+    <div class="incident-kpi-hint">belum diakui</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Diakui</div>
+    <div class="incident-kpi-value">{{ status_counts.acknowledged }}</div>
+    <div class="incident-kpi-hint">menunggu penugasan</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Ditugaskan</div>
+    <div class="incident-kpi-value">{{ status_counts.assigned }}</div>
+    <div class="incident-kpi-hint">sedang ditangani analis</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Dibuka Kembali</div>
+    <div class="incident-kpi-value">{{ status_counts.reopened }}</div>
+    <div class="incident-kpi-hint">perlu penugasan ulang</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Teratasi</div>
+    <div class="incident-kpi-value">{{ status_counts.resolved }}</div>
+    <div class="incident-kpi-hint">penanganan selesai</div>
+  </div>
+</div>
+
+<form method="get" class="incident-filter">
+  <label>Status
+    <select name="status">
+      <option value="">Semua status ({{ status_counts.total }})</option>
+      {% for value, label in status_choices %}
+        <option value="{{ value }}" {% if status_filter == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Pemilik
+    <select name="assignee">
+      <option value="">Semua pemilik</option>
+      <option value="me" {% if assignee_filter == "me" %}selected{% endif %}>Milik Saya</option>
+      <option value="unassigned" {% if assignee_filter == "unassigned" %}selected{% endif %}>Belum Ditugaskan</option>
+      {% for analyst in analysts %}
+        <option value="{{ analyst.id }}" {% if assignee_filter == analyst.id|stringformat:"s" %}selected{% endif %}>{{ analyst.username }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit" class="pantau-btn-primary">Terapkan filter</button>
+  {% if status_filter or assignee_filter %}
+    <a href="{% url 'analytics:alert_list' %}" class="pantau-btn-outline">Reset</a>
+  {% endif %}
+</form>
+
+<div class="pantau-card">
+  <div class="pantau-table-scroll">
+    <table class="pantau-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Peringatan</th>
+          <th>Status</th>
+          <th>Tingkat</th>
+          <th>Pemilik</th>
+          <th>Terakhir Diubah (WIB)</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for alert in alerts %}
+        <tr>
+          <td class="mono">#{{ alert.id }}</td>
+          <td>
+            <a href="{% url 'analytics:alert_detail' alert.id %}"><strong>{{ alert.title }}</strong></a>
+            <div class="pantau-alert-detail">{{ alert.rule.name }} &middot; Dipicu {{ alert.triggered_at|date:"d M Y H:i" }} WIB</div>
+          </td>
+          <td>
+            <span class="pantau-badge {% if alert.status == 'new' %}pantau-badge-negative{% elif alert.status == 'assigned' %}pantau-badge-info{% elif alert.status == 'resolved' %}pantau-badge-positive{% elif alert.status == 'reopened' %}pantau-badge-warning{% else %}pantau-badge-neutral{% endif %}">
+              {{ alert.get_status_display }}
+            </span>
+          </td>
+          <td>
+            <span class="pantau-badge {% if alert.severity == 'critical' %}pantau-badge-negative{% elif alert.severity == 'warning' %}pantau-badge-warning{% else %}pantau-badge-info{% endif %}">
+              {{ alert.get_severity_display }}
+            </span>
+          </td>
+          <td>
+            {% if alert.assignee %}
+              {{ alert.assignee.username }}
+            {% else %}
+              <span class="pantau-muted">Belum ditugaskan</span>
+            {% endif %}
+          </td>
+          <td class="mono">
+            {% if alert.status_changed_at %}
+              {{ alert.status_changed_at|date:"d M Y H:i" }} WIB
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td>
+            <a href="{% url 'analytics:alert_detail' alert.id %}" class="pantau-btn-outline">Detail</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="7" class="pantau-muted" style="text-align:center;padding:1.5rem;">
+            Tidak ada peringatan yang cocok dengan filter ini.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if alerts.has_other_pages %}
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:1rem;padding-top:0.75rem;border-top:1px solid var(--border,#E3E8EE);">
+    <div>
+      {% if alerts.has_previous %}
+        <a class="pantau-btn-outline" href="?page={{ alerts.previous_page_number }}&status={{ status_filter }}&assignee={{ assignee_filter }}">Sebelumnya</a>
+      {% endif %}
+    </div>
+    <span class="pantau-muted">Halaman {{ alerts.number }} dari {{ alerts.paginator.num_pages }}</span>
+    <div>
+      {% if alerts.has_next %}
+        <a class="pantau-btn-outline" href="?page={{ alerts.next_page_number }}&status={{ status_filter }}&assignee={{ assignee_filter }}">Berikutnya</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

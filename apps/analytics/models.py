@@ -1024,6 +1024,58 @@ class DailyBriefIssue(models.Model):
         return self.title
 
 
+class AlertNotification(models.Model):
+    """Persistent lifecycle notification outbox, delivered by the scheduler."""
+
+    EVENT_ALERT_CREATED = "alert_created"
+    EVENT_ALERT_ASSIGNED = "alert_assigned"
+    EVENT_CHOICES = [
+        (EVENT_ALERT_CREATED, "Peringatan dibuat"),
+        (EVENT_ALERT_ASSIGNED, "Peringatan ditugaskan"),
+    ]
+
+    STATUS_PENDING = "pending"
+    STATUS_SENT = "sent"
+    STATUS_RETRYING = "retrying"
+    STATUS_FAILED = "failed"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Menunggu"),
+        (STATUS_SENT, "Terkirim"),
+        (STATUS_RETRYING, "Menunggu ulang"),
+        (STATUS_FAILED, "Gagal"),
+    ]
+
+    alert = models.ForeignKey(
+        Alert, on_delete=models.PROTECT, related_name="notifications"
+    )
+    recipient = models.ForeignKey(
+        "auth.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="alert_notifications",
+    )
+    trigger_event = models.CharField(max_length=20, choices=EVENT_CHOICES)
+    channel = models.CharField(max_length=20)
+    status = models.CharField(
+        max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING, db_index=True
+    )
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    max_retries = models.PositiveSmallIntegerField(default=3)
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [models.Index(fields=["status", "next_retry_at"])]
+
+    def __str__(self):
+        return f"{self.trigger_event}:{self.alert_id}:{self.status}"
+
+
 class NotificationDelivery(models.Model):
     """A delivery attempt for an outbound notification (FR-12.2): a triggered
     alert or a finalized daily brief, over a concrete channel. Recorded whether

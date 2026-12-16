@@ -131,6 +131,11 @@ EMAIL_HOST_PASSWORD = os.environ.get("DJANGO_EMAIL_HOST_PASSWORD", "")
 EMAIL_USE_TLS = env.get_bool("DJANGO_EMAIL_USE_TLS", default=True)
 DEFAULT_FROM_EMAIL = os.environ.get("DJANGO_DEFAULT_FROM_EMAIL", "pantau@localhost")
 
+# Lifecycle alert notifications are persisted even when delivery is disabled.
+PANTAU_NOTIFICATIONS_ENABLED = env.get_bool(
+    "PANTAU_NOTIFICATIONS_ENABLED", default=True
+)
+
 # Optional OpenAI-compatible NLP service. Runtime Settings with matching
 # ``nlp.*`` keys take precedence, so operators can rotate models without deploy.
 NLP_API_URL = os.environ.get("NLP_API_URL", "")

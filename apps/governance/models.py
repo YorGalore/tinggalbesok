@@ -154,7 +154,7 @@ class AuditLogEntry(models.Model):
     objects = ImmutableAuditLogQuerySet.as_manager()
 
     class Meta:
-        ordering = ["-timestamp"]
+        ordering = ["-timestamp", "-pk"]
 
     def __str__(self):
         return f"{self.actor_label}: {self.action}"

@@ -62,6 +62,9 @@ class Command(BaseCommand):
         try:
             manual_requests = scheduling.run_pending_manual_collections()
             ran = scheduling.run_due()
+            from apps.analytics.notification_outbox import dispatch_due_notifications
+
+            dispatch_due_notifications()
         except Exception:
             # The loop itself must survive anything — a scheduler that dies on an
             # unexpected error stops the entire platform's monitoring silently.

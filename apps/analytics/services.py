@@ -13,7 +13,8 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.core.models import AnalystProfile
-from .models import Alert, AlertTransition, Incident, IncidentEvent
+from .models import Alert, AlertNotification, AlertTransition, Incident, IncidentEvent
+from .notification_outbox import queue_alert_notification
 from .exceptions import (
     InvalidTransitionError,
     InvalidAssigneeError,
@@ -42,10 +43,8 @@ def _get_active_project_for_user(user):
     Returns user's assigned project. If user has no project, returns None
     and service calls will raise Alert.DoesNotExist.
     """
-    try:
-        return user.analyst_profile.project
-    except AttributeError:
-        return None
+    profile = AnalystProfile.objects.select_related("project").filter(user=user).first()
+    return profile.project if profile is not None else None
 
 
 def _has_role(user, roles):
@@ -230,8 +229,11 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
         note=note,
     )
     
-    # 8. Outbox notifikasi (stub dulu, Plan 05 implement)
-    # _create_notification_outbox('ALERT_ASSIGNED', alert, assignee)
+    queue_alert_notification(
+        alert,
+        AlertNotification.EVENT_ALERT_ASSIGNED,
+        recipient=assignee,
+    )
     
     logger.info(
         "Alert assigned",
@@ -319,8 +321,11 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
         note=note,
     )
     
-    # Outbox notifikasi
-    # _create_notification_outbox('ALERT_ASSIGNED', alert, new_assignee)
+    queue_alert_notification(
+        alert,
+        AlertNotification.EVENT_ALERT_ASSIGNED,
+        recipient=new_assignee,
+    )
     
     logger.info(
         "Alert reassigned",

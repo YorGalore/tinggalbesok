@@ -7,9 +7,11 @@ fact (FR-12.3). Delivery (email/push/webhook, FR-12.2) is a separate concern —
 this module records the trigger; the Notification service sends it.
 """
 from django.db.models import Count, Q
+from django.db import transaction
 from django.utils import timezone
 
-from .models import Alert, AlertRule, Mention
+from .models import Alert, AlertNotification, AlertRule, Mention
+from .notification_outbox import queue_alert_notification
 
 
 def _window_qs(project, rule):
@@ -55,6 +57,7 @@ def _evaluate(project, rule):
     return False, "", Alert.SEVERITY_INFO
 
 
+@transaction.atomic
 def evaluate_rules(project, issue=None):
     """Evaluate the project's active rules; raise and return newly triggered Alerts."""
     if issue is not None and issue.project_id != project.pk:
@@ -67,7 +70,15 @@ def evaluate_rules(project, issue=None):
             continue
         # Don't re-raise a rule that is already firing and unresolved.
         if Alert.objects.filter(
-            project=project, rule=rule, status=Alert.STATUS_ACTIVE
+            project=project,
+            rule=rule,
+            status__in=[
+                Alert.STATUS_ACTIVE,
+                Alert.STATUS_NEW,
+                Alert.STATUS_ACKNOWLEDGED,
+                Alert.STATUS_ASSIGNED,
+                Alert.STATUS_REOPENED,
+            ],
         ).exists():
             continue
 
@@ -79,12 +90,34 @@ def evaluate_rules(project, issue=None):
             title=rule.name,
             detail=detail,
             triggered_at=timezone.now(),
-            status=Alert.STATUS_ACTIVE,
+            status=Alert.STATUS_NEW,
+        )
+        notification = queue_alert_notification(
+            alert,
+            AlertNotification.EVENT_ALERT_CREATED,
         )
         # Deliver over the rule's channel (FR-12.2). Lazy import: notifications
         # pulls in mail/webhook machinery this module otherwise never needs.
         from . import notifications
 
-        notifications.deliver_alert(alert)
+        if notification is not None:
+            delivery = notifications.deliver_alert(alert)
+            now = timezone.now()
+            notification.attempt_count = 1
+            if delivery.status == delivery.STATUS_SENT:
+                notification.status = AlertNotification.STATUS_SENT
+                notification.sent_at = now
+            else:
+                notification.status = AlertNotification.STATUS_RETRYING
+                notification.next_retry_at = now + timezone.timedelta(minutes=5)
+                notification.last_error = delivery.detail[:500]
+            notification.save(update_fields=[
+                "attempt_count",
+                "status",
+                "sent_at",
+                "next_retry_at",
+                "last_error",
+                "updated_at",
+            ])
         triggered.append(alert)
     return triggered

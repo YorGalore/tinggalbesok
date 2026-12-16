@@ -50,7 +50,7 @@ class AlertEngineTest(TestCase):
         self.assertEqual(len(triggered), 1)
         alert = triggered[0]
         self.assertEqual(alert.rule, self.rule)
-        self.assertEqual(alert.status, Alert.STATUS_ACTIVE)
+        self.assertEqual(alert.status, Alert.STATUS_NEW)
         self.assertIn("70", alert.detail)  # 70% negative
 
     def test_rule_does_not_trigger_below_threshold(self):
@@ -84,7 +84,7 @@ class AlertEngineTest(TestCase):
         alerting.evaluate_rules(self.project)
         alerting.evaluate_rules(self.project)  # second pass, same breach
 
-        self.assertEqual(Alert.objects.filter(rule=self.rule, status=Alert.STATUS_ACTIVE).count(), 1)
+        self.assertEqual(Alert.objects.filter(rule=self.rule, status=Alert.STATUS_NEW).count(), 1)
 
     def test_only_rules_owned_by_the_supplied_project_are_evaluated(self):
         other_tenant = Tenant.objects.create(name="Instansi B")

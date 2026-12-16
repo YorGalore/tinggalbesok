@@ -1,0 +1,117 @@
+{% extends "core/base_dashboard.html" %}
+{% load analytics_extras %}
+{% block title %}War Room: {{ incident.title }}{% endblock %}
+{% block content %}
+<div class="incident-detail-head severity-{{ incident.severity }}">
+  <div class="incident-detail-tags">
+    <span class="incident-card-icon">{{ incident.title|incident_icon }}</span>
+    <span class="severity-chip severity-{{ incident.severity }}">{{ incident.get_severity_display }}</span>
+    <span class="incident-status status-{{ incident.status }}">{{ incident.get_status_display }}</span>
+    <span class="incident-card-meta"><span>War Room Insiden #{{ incident.id }}</span></span>
+    {% if incident.assigned_opd %}
+      <span class="incident-opd-chip">{{ incident.assigned_opd }}</span>
+    {% endif %}
+  </div>
+  <h1 class="incident-detail-title">{{ incident.title }}</h1>
+  <div class="incident-detail-stats">
+    <div class="incident-stat">
+      <span class="incident-stat-value">{{ timeline|length }}</span>
+      <span class="incident-stat-label">Entri Lini Masa</span>
+    </div>
+    <div class="incident-stat">
+      <span class="incident-stat-value">{{ incident.created_at|date:"d M Y" }}</span>
+      <span class="incident-stat-label">Dibuat</span>
+    </div>
+    {% if incident.regency %}
+    <div class="incident-stat">
+      <span class="incident-stat-value">{{ incident.regency.name }}</span>
+      <span class="incident-stat-label">Wilayah</span>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="incident-detail-grid">
+  <div class="pantau-card incident-narrative">
+    <div class="incident-narrative-block">
+      <div class="incident-narrative-head">
+        <h3>Lini Masa &amp; Aktivitas</h3>
+        <span class="pantau-muted">Kronologis (WIB)</span>
+      </div>
+      <ol class="incident-timeline">
+        {% for entry in timeline %}
+          <li class="incident-timeline-item kind-{{ entry.kind }}">
+            <div class="incident-timeline-time">
+              {{ entry.timestamp|date:"d M Y · H:i" }} WIB
+              &middot;
+              {% if entry.kind == "alert_transition" %}
+                <span>Transisi Alert</span>
+              {% else %}
+                <span>Aktivitas Insiden</span>
+              {% endif %}
+            </div>
+            <div class="incident-timeline-desc">
+              <strong>{{ entry.title }}</strong>
+              {% if entry.body %}
+                <div>{{ entry.body }}</div>
+              {% endif %}
+            </div>
+            {% if entry.actor %}
+              <div class="incident-timeline-by">Oleh: {{ entry.actor }}</div>
+            {% endif %}
+          </li>
+        {% empty %}
+          <li class="incident-timeline-item">Belum ada aktivitas tercatat pada War Room ini.</li>
+        {% endfor %}
+      </ol>
+    </div>
+  </div>
+
+  <aside class="pantau-card incident-action-panel">
+    <div class="incident-action-group">
+      <span class="incident-action-label">Navigasi</span>
+      <a href="{% url 'analytics:insiden_detail' incident.pk %}" class="pantau-btn-outline" style="display:inline-block;text-align:center;width:100%;">Kembali ke Detail Insiden</a>
+    </div>
+
+    <div class="incident-action-group">
+      <span class="incident-action-label">Alert Asal</span>
+      {% if incident.alert %}
+        <p class="incident-attribution-hint">
+          {% if alert_detail_url %}
+            <a href="{{ alert_detail_url }}"><strong>Alert #{{ incident.alert.id }}: {{ incident.alert.title }}</strong></a>
+          {% else %}
+            <strong>Alert #{{ incident.alert.id }}: {{ incident.alert.title }}</strong>
+          {% endif %}
+        </p>
+        <p class="incident-action-note">
+          Status alert: <strong>{{ incident.alert.get_status_display }}</strong>
+          &middot; Tingkat: {{ incident.alert.get_severity_display }}<br>
+          Pemilik: {% if incident.alert.assignee %}{{ incident.alert.assignee.username }}{% else %}Belum ditugaskan{% endif %}
+        </p>
+      {% else %}
+        <p class="incident-action-note">Insiden ini terdeteksi otomatis tanpa alert asal.</p>
+      {% endif %}
+    </div>
+
+    {% if can_add_note %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Tambah Catatan Koordinasi</span>
+      <form method="post" action="{% url 'analytics:war_room_incident_note' incident.pk %}">
+        {% csrf_token %}
+        <textarea name="body" rows="4" maxlength="500" class="incident-response-textarea" placeholder="Tulis catatan koordinasi atau perkembangan penanganan..." required></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-dark" style="width:100%;">Tambah Catatan</button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Akses Baca Saja</span>
+      <p class="incident-action-note">Peran Anda hanya dapat meninjau lini masa War Room tanpa menambahkan catatan.</p>
+    </div>
+    {% endif %}
+
+    <p class="incident-action-note">Seluruh riwayat transisi alert asal dan catatan War Room bersifat append-only untuk akuntabilitas audit.</p>
+  </aside>
+</div>
+{% endblock %}

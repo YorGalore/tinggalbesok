@@ -1,6 +1,6 @@
 # Plan 04 — Incident + War Room
 
-**Status: Belum** · **Skema: ya** · **Pemilik: Ajie**
+**Status: SELESAI (2026-12-16)** · **Skema: ya (`0032_incident_alert_link`)** · **Pemilik: Ajie**
 
 Konversi alert menjadi Incident, War Room dengan timeline gabungan AlertTransition + IncidentActivity.
 
@@ -759,3 +759,26 @@ class IncidentEventAppendOnlyTestCase(TestCase):
 ## Next Step
 
 **L6 bisa mulai** setelah L4 merged. Ajie lanjut UI alert list/detail.
+
+---
+
+## Catatan Realisasi (2026-12-15)
+
+Penyesuaian faktual terhadap codebase berjalan (sesuai SRS §0.1):
+
+- **Migrasi:** `apps/analytics/migrations/0032_incident_alert_link.py` (dinomori `0032` setelah PR #53 `staging` menambahkan `0031_alert_resolved_at.py`). Menambahkan `Incident.alert` (`OneToOneField`, `null=True`, `blank=True`, `on_delete=PROTECT`, `related_name="incident"`) dan `IncidentEvent.KIND_CONVERTED`.
+- **Kompatibilitas BUG-02 (`AnalystProfile.project`):** `convert_alert_to_incident`, `add_incident_note`, dan `get_war_room_timeline` menggunakan `_resolve_war_room_project(actor)` (`select_related('analyst_profile__project', 'analyst_profile__tenant')`) sehingga menegakkan isolasi lintas-proyek dalam satu tenant sekaligus tetap kompatibel dengan profil legacy/demo (`project=None`).
+- **Kompatibilitas `Incident` & `IncidentEvent` eksisting:**
+  - `IncidentEvent` dibuat append-only (`save()` menolak baris lama dengan `not self._state.adding`, `delete()` selalu menolak `ValueError`), sementara `on_delete=CASCADE` pada FK `incident` dipertahankan agar teardown/test `Incident` eksisting tetap utuh.
+  - Lifecycle status Incident eksisting tetap memakai `apps/analytics/incidents.py` tanpa menambah field baru yang tidak diperlukan di Plan 04.
+- **URL & Decorator:** Mengikuti mount root `pantau/urls.py` (konsisten dengan `/insiden/<id>/`):
+  - `GET /insiden/<int:incident_id>/war-room/` (`analytics:war_room_incident`, `@require_page("insiden")`, `@require_GET`).
+  - `POST /insiden/<int:incident_id>/war-room/catat/` (`analytics:war_room_incident_note`, `@require_page("insiden")`, `@require_writer_role`, `@require_POST`, `record_audit_entry`).
+  - Satu tautan **Buka War Room** ditambahkan pada `templates/analytics/insiden_detail.html`; `templates/analytics/war_room.html` tidak diubah.
+  - Tautan ke `analytics:alert_detail` di blok Alert Asal memakai `reverse()` dengan fallback aman (`None`) sampai Plan 06 mendarat.
+- **RBAC `super_admin`:** `AnalystProfile.ROLE_SUPER_ADMIN` disertakan bersama `ROLE_ANALYST` dan `ROLE_TENANT_ADMIN` pada `convert_alert_to_incident`, `add_incident_note`, dan `war_room_incident` agar selaras dengan `FR-1A.3` di `apps/core/permissions.py` dan mendukung akun demo `dewi.anjani`.
+- **Verifikasi:**
+  - Commit TDD di branch `feat/tanggap-incident-warroom`: `50de88a`, `8e615e9`, `d417c34`.
+  - Total tes: baseline `953` → `991` (**+38 tes**: 37 di `test_war_room.py` + 1 di `test_incident_alert_migration.py`).
+  - Uji migrasi `0031 → 0030 → 0031` dengan 2 tenant terverifikasi di PostgreSQL 17.12 (`docker-compose.test.yml`); full suite `989/989 OK` di PostgreSQL 17.12 (0 skipped), dilanjutkan `53/53 OK` pada `test_war_room` + `test_alert_lifecycle` setelah +2 tes `super_admin`.
+  - `makemigrations --check --dry-run` dan `check --deploy --fail-level WARNING` bersih; manual browser check lulus.

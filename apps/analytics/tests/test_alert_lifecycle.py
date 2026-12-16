@@ -344,10 +344,19 @@ class ServiceImplementedTestCase(TestCase):
         )
         AnalystProfile.objects.update_or_create(
             user=self.user,
-            defaults={"tenant": self.tenant, "role": AnalystProfile.ROLE_ANALYST}
+            defaults={
+                "tenant": self.tenant,
+                "project": self.project,
+                "role": AnalystProfile.ROLE_ANALYST,
+            },
         )
     
-    def test_convert_raises_not_implemented(self):
-        """Convert still raises NotImplementedError (Plan 04)."""
-        with self.assertRaises(NotImplementedError):
+    def test_convert_stub_replaced_by_plan_04_guard(self):
+        """Plan 04 menggantikan stub NotImplementedError dengan implementasi nyata.
+
+        Placeholder Plan 01 menegaskan stub masih ada. Setelah Plan 04, kontraknya:
+        alert berstatus NEW belum boleh dikonversi (InvalidTransitionError), bukan
+        lagi NotImplementedError. Perilaku sukses diuji di test_war_room.py.
+        """
+        with self.assertRaises(services.InvalidTransitionError):
             services.convert_alert_to_incident(self.alert.id, self.user)

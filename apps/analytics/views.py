@@ -3,11 +3,12 @@ from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_not_required, login_required
+from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Prefetch, Q
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_POST
@@ -22,8 +23,9 @@ from apps.governance.neutrality import NEUTRALITY_NOTICE, require_political_moni
 from apps.governance.services import record_audit_entry
 from . import (
     attribution, briefs, drivers, escalation, exports, incidents, media_report_pdf,
-    selectors, taxonomy,
+    selectors, services, taxonomy,
 )
+from .exceptions import PermissionDeniedError
 from .metrics import EvidenceRef, incident_pk, resolve_evidence
 from .models import (
     ActorSentimentAssessment, AttributionTarget, BrowserPushSubscription, DailyBrief,
@@ -914,6 +916,80 @@ def insiden_note(request, incident_id):
         incidents.log_note(incident, description, by=_actor(request))
         messages.success(request, "Catatan ditambahkan ke lini masa.")
     return redirect("analytics:insiden_detail", incident_id=incident.pk)
+
+
+@require_page("insiden")
+@require_GET
+def war_room_incident(request, incident_id):
+    """War Room insiden dengan lini masa gabungan AlertTransition + IncidentEvent (FR-IN-004, FR-IN-007)."""
+    from .models import Incident
+
+    incident = get_object_or_404(
+        scope_to_tenant(
+            Incident.objects.select_related(
+                "project", "alert", "alert__assignee", "assigned_opd", "regency"
+            ),
+            request,
+        ),
+        pk=incident_id,
+    )
+
+    try:
+        timeline = services.get_war_room_timeline(incident.pk, request.user)
+    except Incident.DoesNotExist:
+        raise Http404("Insiden tidak ditemukan.")
+
+    alert_detail_url = None
+    if incident.alert_id:
+        try:
+            alert_detail_url = reverse("analytics:alert_detail", args=[incident.alert_id])
+        except NoReverseMatch:
+            alert_detail_url = None
+
+    profile = getattr(request.user, "analyst_profile", None)
+    can_add_note = bool(
+        profile
+        and profile.role in (
+            AnalystProfile.ROLE_ANALYST,
+            AnalystProfile.ROLE_TENANT_ADMIN,
+            AnalystProfile.ROLE_SUPER_ADMIN,
+        )
+    )
+
+    return render(request, "analytics/war_room_incident.html", {
+        "active_nav": "insiden",
+        "incident": incident,
+        "timeline": timeline,
+        "can_add_note": can_add_note,
+        "alert_detail_url": alert_detail_url,
+    })
+
+
+@require_page("insiden")
+@require_writer_role
+@require_POST
+def war_room_incident_note(request, incident_id):
+    """Tambah catatan koordinasi ke lini masa War Room melalui service layer (FR-IN-005)."""
+    from .models import Incident
+
+    incident = _get_incident(request, incident_id)
+    body = request.POST.get("body", "")
+    try:
+        services.add_incident_note(incident.pk, request.user, body)
+    except Incident.DoesNotExist:
+        raise Http404("Insiden tidak ditemukan.")
+    except PermissionDeniedError as exc:
+        raise PermissionDenied(str(exc))
+    except ValueError as exc:
+        messages.error(request, str(exc))
+    else:
+        record_audit_entry(
+            actor_label=_actor(request),
+            action="Menambah catatan di War Room insiden",
+            target=incident.title,
+        )
+        messages.success(request, "Catatan ditambahkan ke lini masa War Room.")
+    return redirect("analytics:war_room_incident", incident_id=incident.pk)
 
 
 @require_page("insiden")

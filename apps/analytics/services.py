@@ -13,12 +13,13 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from apps.core.models import AnalystProfile
-from .models import Alert, AlertTransition
+from .models import Alert, AlertTransition, Incident, IncidentEvent
 from .exceptions import (
     InvalidTransitionError,
     InvalidAssigneeError,
     NoteRequiredError,
     PermissionDeniedError,
+    AlreadyConvertedError,
 )
 
 logger = logging.getLogger(__name__)
@@ -502,21 +503,199 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
     return alert
 
 
+_CONVERTIBLE_STATUSES = (
+    Alert.STATUS_ACKNOWLEDGED,
+    Alert.STATUS_ASSIGNED,
+    Alert.STATUS_REOPENED,
+)
+
+# Severity alert -> severity Incident (skala keduanya berbeda).
+_ALERT_TO_INCIDENT_SEVERITY = {
+    Alert.SEVERITY_INFO: Incident.SEVERITY_LOW,
+    Alert.SEVERITY_WARNING: Incident.SEVERITY_MEDIUM,
+    Alert.SEVERITY_CRITICAL: Incident.SEVERITY_CRITICAL,
+}
+
+
+def _resolve_war_room_project(actor):
+    """Resolve active project for War Room services (BUG-02 + legacy demo compat).
+
+    Uses direct AnalystProfile.project FK when set (enforcing cross-project
+    isolation within a tenant), with fallback to the tenant's first project
+    only when legacy profiles (e.g. demo super_admin) have project=None.
+    """
+    project = _get_active_project_for_user(actor)
+    if project is not None:
+        return project
+    profile = getattr(actor, "analyst_profile", None)
+    if profile is not None and profile.tenant_id:
+        return profile.tenant.projects.first()
+    return None
+
+
 @transaction.atomic
-def convert_alert_to_incident(alert_id: int, actor: User, title: str = None, note: str = "") -> "Incident":
-    """FR-IN-001: Konversi alert menjadi incident.
-    
-    Args:
-        alert_id: ID alert yang akan dikonversi
-        actor: User yang melakukan konversi
-        title: Judul incident (default: pakai title alert)
-        note: Catatan opsional
-    
-    Returns:
-        Incident yang baru dibuat
-    
+def convert_alert_to_incident(alert_id: int, actor: User, title: str = None, note: str = "") -> Incident:
+    """FR-IN-001: Konversi alert menjadi Incident (1:1, DR-020).
+
+    Guard:
+    - Actor MUST = ANALYST atau COORDINATOR
+    - Status alert MUST = ACKNOWLEDGED, ASSIGNED, atau REOPENED
+    - Alert belum punya Incident
+
+    Status alert TIDAK berubah (DD-06). Audit ditulis di kedua sisi dalam satu
+    transaksi: AlertTransition(convert) dan IncidentEvent(converted) (FR-IN-003).
+
     Raises:
-        AlreadyConvertedError: Alert sudah punya incident
+        Alert.DoesNotExist: Alert tidak ditemukan atau beda tenant
+        PermissionDeniedError: Actor tidak punya hak
+        InvalidTransitionError: Status alert tidak boleh dikonversi
+        AlreadyConvertedError: Alert sudah punya Incident
+    """
+    actor = User.objects.select_related('analyst_profile__project', 'analyst_profile__tenant').get(pk=actor.pk)
+    project = _resolve_war_room_project(actor)
+
+    alert = (
+        Alert.objects
+        .select_for_update()
+        .select_related('project')
+        .get(pk=alert_id, project=project)
+    )
+
+    if not _has_role(
+        actor,
+        [
+            AnalystProfile.ROLE_ANALYST,
+            AnalystProfile.ROLE_TENANT_ADMIN,
+            AnalystProfile.ROLE_SUPER_ADMIN,
+        ],
+    ):
+        raise PermissionDeniedError("Hanya analis atau koordinator yang bisa mengonversi alert")
+
+    if Incident.objects.filter(alert=alert).exists():
+        raise AlreadyConvertedError(f"Alert #{alert.id} sudah dikonversi menjadi Incident")
+
+    if alert.status not in _CONVERTIBLE_STATUSES:
+        raise InvalidTransitionError(alert.status, "convert")
+
+    incident = Incident.objects.create(
+        project=alert.project,
+        alert=alert,
+        title=(title or alert.title)[:250],
+        severity=_ALERT_TO_INCIDENT_SEVERITY.get(alert.severity, Incident.SEVERITY_LOW),
+        status=Incident.STATUS_OPEN,
+        first_seen_at=alert.triggered_at,
+    )
+
+    AlertTransition.objects.create(
+        alert=alert,
+        action=AlertTransition.ACTION_CONVERT,
+        from_status=alert.status,
+        to_status=alert.status,  # Tidak berubah (DD-06)
+        actor=actor,
+        assignee_from=alert.assignee,
+        assignee_to=alert.assignee,
+        note=note or f"Dikonversi menjadi Incident #{incident.id}",
+    )
+
+    IncidentEvent.objects.create(
+        incident=incident,
+        kind=IncidentEvent.KIND_CONVERTED,
+        description=f"Dibuat dari Alert #{alert.id}: {alert.title}"[:500],
+        logged_by=actor.username,
+    )
+
+    logger.info(
+        "Alert converted to incident",
+        extra={"alert_id": alert.id, "incident_id": incident.id, "actor": actor.username},
+    )
+    return incident
+
+
+@transaction.atomic
+def add_incident_note(incident_id: int, actor: User, body: str) -> IncidentEvent:
+    """FR-IN-005: Tambah catatan manual ke War Room.
+
+    Raises:
+        ValueError: Catatan kosong atau lebih dari 500 karakter
+        Incident.DoesNotExist: Incident tidak ditemukan atau beda tenant
         PermissionDeniedError: Actor tidak punya hak
     """
-    raise NotImplementedError("Plan 04")
+    body = (body or "").strip()
+    if not body:
+        raise ValueError("Catatan tidak boleh kosong")
+    if len(body) > 500:
+        raise ValueError("Catatan maksimal 500 karakter")
+
+    actor = User.objects.select_related('analyst_profile__project', 'analyst_profile__tenant').get(pk=actor.pk)
+    project = _resolve_war_room_project(actor)
+    incident = Incident.objects.get(pk=incident_id, project=project)
+
+    if not _has_role(
+        actor,
+        [
+            AnalystProfile.ROLE_ANALYST,
+            AnalystProfile.ROLE_TENANT_ADMIN,
+            AnalystProfile.ROLE_SUPER_ADMIN,
+        ],
+    ):
+        raise PermissionDeniedError("Hanya analis atau koordinator yang bisa menambah catatan")
+
+    return IncidentEvent.objects.create(
+        incident=incident,
+        kind=IncidentEvent.KIND_NOTE,
+        description=body,
+        logged_by=actor.username,
+    )
+
+
+def get_war_room_timeline(incident_id: int, actor: User) -> list:
+    """FR-IN-004, FR-IN-008, DD-03: Timeline War Room.
+
+    Gabungan AlertTransition (alert asal) dan IncidentEvent, dibaca langsung dari
+    sumbernya (tanpa menyalin baris) sehingga transisi setelah konversi tetap
+    muncul. Incident lama tanpa alert hanya menampilkan IncidentEvent.
+
+    Urutan: (timestamp, urutan sumber, id numerik) agar deterministik. Tiga query
+    tetap, tidak bergantung jumlah entri (NFR-PERF-003).
+
+    Raises:
+        Incident.DoesNotExist: Incident tidak ditemukan atau beda tenant (FR-SEC-001)
+    """
+    actor = User.objects.select_related('analyst_profile__project', 'analyst_profile__tenant').get(pk=actor.pk)
+    project = _resolve_war_room_project(actor)
+    incident = Incident.objects.get(pk=incident_id, project=project)
+
+    entries = []
+
+    if incident.alert_id:
+        transitions = (
+            AlertTransition.objects
+            .filter(alert_id=incident.alert_id)
+            .select_related('actor')
+        )
+        for t in transitions:
+            entries.append({
+                'timestamp': t.created_at,
+                'kind': 'alert_transition',
+                'actor': t.actor.username if t.actor else 'sistem',
+                'title': f"Alert {t.action}: {t.from_status or '-'} → {t.to_status}",
+                'body': t.note,
+                'source_id': f"alert_trans_{t.id}",
+                '_order': (0, t.id),
+            })
+
+    for e in incident.events.all():
+        entries.append({
+            'timestamp': e.occurred_at,
+            'kind': 'incident_event',
+            'actor': e.logged_by,
+            'title': e.get_kind_display(),
+            'body': e.description,
+            'source_id': f"incident_event_{e.id}",
+            '_order': (1, e.id),
+        })
+
+    entries.sort(key=lambda x: (x['timestamp'], x['_order']))
+    for entry in entries:
+        del entry['_order']
+    return entries

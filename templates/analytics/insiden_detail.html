@@ -134,6 +134,10 @@
   </div>
 
   <aside class="pantau-card incident-action-panel">
+    <div class="incident-action-group">
+      <a href="{% url 'analytics:war_room_incident' incident.pk %}" class="pantau-btn-outline" style="display:inline-block;text-align:center;width:100%;">Buka War Room</a>
+    </div>
+
     {% if not incident.is_confirmed %}
     <div class="incident-action-group">
       <span class="incident-action-label">Tindakan</span>

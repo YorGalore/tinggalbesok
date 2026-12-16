@@ -1190,6 +1190,16 @@ class Incident(models.Model):
     ]
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="incidents")
+    # Plan 04 (DR-020): satu alert paling banyak satu Incident. Nullable karena
+    # Incident hasil auto-detect tidak berasal dari alert. PROTECT agar alert yang
+    # sudah punya Incident tidak bisa terhapus diam-diam.
+    alert = models.OneToOneField(
+        "Alert",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="incident",
+    )
     title = models.CharField(max_length=250)
     issue = models.ForeignKey(
         Issue, on_delete=models.SET_NULL, null=True, blank=True, related_name="incidents"
@@ -1356,6 +1366,7 @@ class IncidentEvent(models.Model):
     KIND_ACTION_LOGGED = "action_logged"
     KIND_NOTE = "note"
     KIND_RESPONSE_DRAFTED = "response_drafted"
+    KIND_CONVERTED = "converted"
     KIND_CHOICES = [
         (KIND_DETECTED, "Terdeteksi"),
         (KIND_VOLUME_UPDATE, "Perubahan volume"),
@@ -1364,6 +1375,7 @@ class IncidentEvent(models.Model):
         (KIND_ACTION_LOGGED, "Tindakan dicatat"),
         (KIND_NOTE, "Catatan"),
         (KIND_RESPONSE_DRAFTED, "Tanggapan disusun"),
+        (KIND_CONVERTED, "Dikonversi dari alert"),
     ]
 
     incident = models.ForeignKey(Incident, on_delete=models.CASCADE, related_name="events")
@@ -1374,6 +1386,16 @@ class IncidentEvent(models.Model):
 
     class Meta:
         ordering = ["occurred_at", "id"]
+
+    def save(self, *args, **kwargs):
+        """FR-AU-005: append-only. Baris yang sudah tersimpan tidak boleh diubah."""
+        if not self._state.adding:
+            raise ValueError("IncidentEvent tidak bisa diubah setelah dibuat")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        """FR-AU-005: append-only. Penghapusan berantai dari Incident tetap berjalan."""
+        raise ValueError("IncidentEvent tidak bisa dihapus")
 
     def __str__(self):
         return f"{self.get_kind_display()} - {self.description[:40]}"

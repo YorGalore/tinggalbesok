@@ -18,7 +18,7 @@ untuk dipercaya.
 |---|---|---|
 | 43 | Fondasi sampai pengujian integrasi | [2026-W43.md](2026-W43.md) |
 | 50 | Portal berita baru dan skenario UAT | [2026-W50.md](2026-W50.md) |
-| 51 | Plan 04 Incident + War Room (Tanggap) | [2026-W51.md](2026-W51.md) |
+| 51 | Plan 04 War Room & Plan 06 Perluasan UI (Tanggap) | [2026-W51.md](2026-W51.md) |
 
 ## Cara mengisi
 

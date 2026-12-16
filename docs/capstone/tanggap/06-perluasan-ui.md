@@ -1,6 +1,6 @@
 # Plan 06 — Perluasan UI
 
-**Status: Belum** · **Skema: tidak** · **Pemilik: Ajie**
+**Status: SELESAI (2026-12-16)** · **Skema: tidak** · **Pemilik: Ajie**
 
 Tambah view dan template untuk daftar alert dengan filter, detail alert dengan riwayat transisi, tombol aksi conditional.
 
@@ -750,3 +750,18 @@ class AlertDetailViewTestCase(TestCase):
 ## Next Step
 
 **L7 (Matthew) dan L8 (Ajie)** bisa paralel.
+
+---
+
+## Catatan Realisasi (2026-12-16)
+
+Penyesuaian faktual terhadap codebase berjalan di atas `origin/staging` (`da2589a`, pasca PR #53 & #54):
+
+- **URL & Endpoint Terpisah (selaras `SRS.md §8.2` & `CONTRIBUTING.md`):**
+  - `GET /peringatan/` (`analytics:alert_list`) dan `GET /peringatan/<int:alert_id>/` (`analytics:alert_detail`, otomatis mengaktifkan tautan balik dari `war_room_incident`).
+  - 5 endpoint POST terpisah dengan `@require_page("insiden")`, `@require_writer_role`, `@require_POST`, isolasi proyek/tenant BUG-02 (404), dan `record_audit_entry`: `alert_acknowledge`, `alert_assign` (menangani `assign_alert` & `reassign_alert`), `alert_resolve`, `alert_reopen`, dan `alert_convert` (redirect ke `war_room_incident`).
+- **Isolasi Proyek BUG-02:** `_active_alert_project(request)` di `apps/analytics/views.py` menegakkan `AnalystProfile.project` dengan fallback aman ke `get_active_project(request)` untuk profil legacy (`project=None`).
+- **Field Model Aktual:** Template & view menggunakan field asli `Alert` (`rule`, `detail`, `triggered_at`, `severity` `info`/`warning`/`critical`).
+- **Performa & Guard Arsitektur:** `alert_list` memakai 1 query agregasi `Count(..., filter=Q(...))` dan `select_related("assignee", "rule", "incident")` (O(1) query, bebas N+1). Nol penulisan langsung ke `alert.status`/`alert.assignee` di `views.py` (`TC-047`); fungsi Plan 02–03 milik Arnold di `services.py` tidak diubah (`SRS.md` A-07).
+- **UI & Navigasi:** `templates/analytics/alert_list.html` dan `templates/analytics/alert_detail.html` memakai kelas native PANTAU (`base_dashboard.html`) dengan badge berlabel teks aksesibel, ditambah tautan **Peringatan** pada `templates/core/_sidebar.html` (aditif).
+- **Verifikasi:** +25 tes baru di `apps/analytics/tests/test_alert_ui.py` (termasuk tes BUG-02 lintas proyek dalam 1 tenant), `check`, `makemigrations --check --dry-run`, `check --deploy --fail-level WARNING`, dan manual browser check lulus.

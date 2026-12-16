@@ -31,6 +31,7 @@
     <a class="pantau-nav-item{% if active_nav == 'koordinasi' %} active{% endif %}" href="{% url 'coordination:koordinasi' %}">Deteksi Koordinasi</a>
 
     <div class="pantau-nav-group-label">Tanggap</div>
+    <a class="pantau-nav-item{% if active_nav == 'peringatan' %} active{% endif %}" href="{% url 'analytics:alert_list' %}">Peringatan</a>
     <a class="pantau-nav-item{% if active_nav == 'insiden' %} active{% endif %}" href="{% url 'analytics:insiden' %}">Insiden</a>
     <a class="pantau-nav-item{% if active_nav == 'war_room' %} active{% endif %}" href="{% url 'analytics:war_room' %}">War Room</a>
 

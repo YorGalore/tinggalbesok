@@ -2,10 +2,11 @@ import json
 from urllib.parse import urlencode, urlsplit
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required, login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.db.models import Prefetch, Q
+from django.db.models import Count, F, Prefetch, Q
 from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import NoReverseMatch, reverse
@@ -25,7 +26,7 @@ from . import (
     attribution, briefs, drivers, escalation, exports, incidents, media_report_pdf,
     selectors, services, taxonomy,
 )
-from .exceptions import PermissionDeniedError
+from .exceptions import PermissionDeniedError, TanggapError
 from .metrics import EvidenceRef, incident_pk, resolve_evidence
 from .models import (
     ActorSentimentAssessment, AttributionTarget, BrowserPushSubscription, DailyBrief,
@@ -729,6 +730,351 @@ def _get_incident(request, incident_id):
     return get_object_or_404(
         scope_to_tenant(Incident.objects.all(), request), pk=incident_id
     )
+
+
+def _active_alert_project(request):
+    """Resolve user's active project (BUG-02 AnalystProfile.project with legacy fallback)."""
+    profile = getattr(request.user, "analyst_profile", None)
+    if profile is not None and profile.project_id:
+        return profile.project
+    return get_active_project(request)
+
+
+def _get_alert(request, alert_id):
+    """Fetch a project/tenant-scoped alert or 404. Never trust the id alone (FR-SEC-001, BUG-02)."""
+    from .models import Alert
+
+    project = _active_alert_project(request)
+    if project is None:
+        raise Http404("Peringatan tidak ditemukan.")
+    return get_object_or_404(Alert.objects.filter(project=project), pk=alert_id)
+
+
+@require_page("insiden")
+@require_GET
+def alert_list(request):
+    """FR-UI-001, NFR-PERF-002: Daftar alert dengan filter status/pemilik/'milik saya'."""
+    from .models import Alert
+
+    User = get_user_model()
+    project = _active_alert_project(request)
+
+    if project is not None:
+        base_qs = Alert.objects.filter(project=project).select_related(
+            "assignee", "rule", "incident"
+        )
+    else:
+        base_qs = Alert.objects.none()
+
+    status_counts = base_qs.aggregate(
+        new=Count("id", filter=Q(status=Alert.STATUS_NEW)),
+        acknowledged=Count("id", filter=Q(status=Alert.STATUS_ACKNOWLEDGED)),
+        assigned=Count("id", filter=Q(status=Alert.STATUS_ASSIGNED)),
+        resolved=Count("id", filter=Q(status=Alert.STATUS_RESOLVED)),
+        reopened=Count("id", filter=Q(status=Alert.STATUS_REOPENED)),
+        total=Count("id"),
+    )
+
+    queryset = base_qs
+    valid_statuses = {key for key, _label in Alert.STATUS_CHOICES}
+    status_filter = (request.GET.get("status") or "").strip()
+    if status_filter in valid_statuses:
+        queryset = queryset.filter(status=status_filter)
+    else:
+        status_filter = ""
+
+    assignee_filter = (request.GET.get("assignee") or "").strip()
+    if assignee_filter == "me":
+        queryset = queryset.filter(assignee=request.user)
+    elif assignee_filter == "unassigned":
+        queryset = queryset.filter(assignee__isnull=True)
+    elif assignee_filter.isdigit():
+        queryset = queryset.filter(assignee_id=int(assignee_filter))
+    else:
+        assignee_filter = ""
+
+    queryset = queryset.order_by(F("status_changed_at").desc(nulls_last=True), "-triggered_at")
+    paginator = Paginator(queryset, 25)
+    alerts_page = paginator.get_page(request.GET.get("page", 1))
+
+    analysts = (
+        User.objects.filter(
+            analyst_profile__tenant=project.tenant,
+            analyst_profile__role__in=[
+                AnalystProfile.ROLE_ANALYST,
+                AnalystProfile.ROLE_TENANT_ADMIN,
+            ],
+            is_active=True,
+        ).order_by("username")
+        if project is not None
+        else User.objects.none()
+    )
+
+    return render(request, "analytics/alert_list.html", {
+        "active_nav": "peringatan",
+        "alerts": alerts_page,
+        "analysts": analysts,
+        "status_filter": status_filter,
+        "assignee_filter": assignee_filter,
+        "status_counts": status_counts,
+        "status_choices": Alert.STATUS_CHOICES,
+    })
+
+
+@require_page("insiden")
+@require_GET
+def alert_detail(request, alert_id):
+    """FR-UI-002, FR-UI-003: Detail alert dengan riwayat transisi dan aksi kondisional."""
+    from .models import Alert, Incident
+
+    User = get_user_model()
+    project = _active_alert_project(request)
+    if project is None:
+        raise Http404("Peringatan tidak ditemukan.")
+    alert = get_object_or_404(
+        Alert.objects.filter(project=project)
+        .select_related("assignee", "project", "rule", "incident")
+        .prefetch_related(
+            "transitions__actor",
+            "transitions__assignee_from",
+            "transitions__assignee_to",
+        ),
+        pk=alert_id,
+    )
+
+    transitions = alert.transitions.all()
+    try:
+        incident = alert.incident
+    except Incident.DoesNotExist:
+        incident = None
+
+    profile = getattr(request.user, "analyst_profile", None)
+    role = profile.role if profile else None
+    is_analyst = role == AnalystProfile.ROLE_ANALYST
+    is_coordinator = role == AnalystProfile.ROLE_TENANT_ADMIN
+    is_super_admin = role == AnalystProfile.ROLE_SUPER_ADMIN
+    can_lifecycle_write = is_analyst or is_coordinator
+    can_convert_role = is_analyst or is_coordinator or is_super_admin
+    is_owner = alert.assignee_id == request.user.id
+
+    can_acknowledge = alert.status == Alert.STATUS_NEW and can_lifecycle_write
+    can_assign_self = (
+        alert.status in (Alert.STATUS_ACKNOWLEDGED, Alert.STATUS_REOPENED)
+        and can_lifecycle_write
+    )
+    can_assign_others = (
+        alert.status in (Alert.STATUS_ACKNOWLEDGED, Alert.STATUS_REOPENED)
+        and is_coordinator
+    )
+    can_reassign = alert.status == Alert.STATUS_ASSIGNED and is_coordinator
+    can_resolve = alert.status == Alert.STATUS_ASSIGNED and (is_owner or is_coordinator)
+    can_reopen = alert.status == Alert.STATUS_RESOLVED and can_lifecycle_write
+    can_convert = (
+        alert.status in (Alert.STATUS_ACKNOWLEDGED, Alert.STATUS_ASSIGNED, Alert.STATUS_REOPENED)
+        and can_convert_role
+        and incident is None
+    )
+
+    assignable_analysts = User.objects.none()
+    if can_assign_others or can_reassign:
+        assignable_analysts = User.objects.filter(
+            analyst_profile__tenant=alert.project.tenant,
+            analyst_profile__role__in=[
+                AnalystProfile.ROLE_ANALYST,
+                AnalystProfile.ROLE_TENANT_ADMIN,
+            ],
+            is_active=True,
+        ).order_by("username")
+        if can_reassign and alert.assignee_id:
+            assignable_analysts = assignable_analysts.exclude(pk=alert.assignee_id)
+
+    has_any_action = any([
+        can_acknowledge,
+        can_assign_self,
+        can_assign_others,
+        can_reassign,
+        can_resolve,
+        can_reopen,
+        can_convert,
+    ])
+
+    return render(request, "analytics/alert_detail.html", {
+        "active_nav": "peringatan",
+        "alert": alert,
+        "transitions": transitions,
+        "incident": incident,
+        "can_acknowledge": can_acknowledge,
+        "can_assign_self": can_assign_self,
+        "can_assign_others": can_assign_others,
+        "can_reassign": can_reassign,
+        "can_resolve": can_resolve,
+        "can_reopen": can_reopen,
+        "can_convert": can_convert,
+        "has_any_action": has_any_action,
+        "assignable_analysts": assignable_analysts,
+    })
+
+
+@require_page("insiden")
+@require_writer_role
+@require_POST
+def alert_acknowledge(request, alert_id):
+    """FR-LC-004: Acknowledge alert melalui service layer."""
+    from .models import Alert
+
+    alert = _get_alert(request, alert_id)
+    note = (request.POST.get("note") or "").strip()
+    try:
+        services.acknowledge_alert(alert.pk, request.user, note=note)
+    except Alert.DoesNotExist:
+        raise Http404("Peringatan tidak ditemukan.")
+    except PermissionDeniedError as exc:
+        raise PermissionDenied(str(exc))
+    except TanggapError as exc:
+        messages.error(request, str(exc))
+    else:
+        record_audit_entry(
+            actor_label=_actor(request),
+            action="Mengakui peringatan (acknowledge)",
+            target=alert.title,
+        )
+        messages.success(request, "Peringatan berhasil diakui.")
+    return redirect("analytics:alert_detail", alert_id=alert.pk)
+
+
+@require_page("insiden")
+@require_writer_role
+@require_POST
+def alert_assign(request, alert_id):
+    """FR-AS-001, FR-AS-002, FR-AS-006: Assign / reassign alert melalui service layer."""
+    from .models import Alert
+
+    User = get_user_model()
+    alert = _get_alert(request, alert_id)
+    note = (request.POST.get("note") or "").strip()
+    raw_assignee = (request.POST.get("assignee") or "").strip()
+
+    if not raw_assignee or raw_assignee == "me":
+        target_user = request.user
+    elif raw_assignee.isdigit():
+        target_user = User.objects.filter(pk=int(raw_assignee)).first()
+    else:
+        target_user = None
+
+    if target_user is None:
+        messages.error(request, "Calon pemilik peringatan tidak valid.")
+        return redirect("analytics:alert_detail", alert_id=alert.pk)
+
+    is_reassign = alert.status == Alert.STATUS_ASSIGNED
+    try:
+        if is_reassign:
+            services.reassign_alert(alert.pk, request.user, target_user, note=note)
+        else:
+            services.assign_alert(alert.pk, request.user, target_user, note=note)
+    except Alert.DoesNotExist:
+        raise Http404("Peringatan tidak ditemukan.")
+    except PermissionDeniedError as exc:
+        raise PermissionDenied(str(exc))
+    except TanggapError as exc:
+        messages.error(request, str(exc))
+    else:
+        action_label = (
+            "Menugaskan ulang peringatan" if is_reassign else "Menugaskan peringatan"
+        )
+        record_audit_entry(
+            actor_label=_actor(request),
+            action=action_label,
+            target=f"{alert.title} → {target_user.username}",
+        )
+        messages.success(
+            request, f"Peringatan berhasil ditugaskan kepada {target_user.username}."
+        )
+    return redirect("analytics:alert_detail", alert_id=alert.pk)
+
+
+@require_page("insiden")
+@require_writer_role
+@require_POST
+def alert_resolve(request, alert_id):
+    """FR-LC-005: Selesaikan alert melalui service layer."""
+    from .models import Alert
+
+    alert = _get_alert(request, alert_id)
+    note = (request.POST.get("note") or "").strip()
+    try:
+        services.resolve_alert(alert.pk, request.user, note=note)
+    except Alert.DoesNotExist:
+        raise Http404("Peringatan tidak ditemukan.")
+    except PermissionDeniedError as exc:
+        raise PermissionDenied(str(exc))
+    except TanggapError as exc:
+        messages.error(request, str(exc))
+    else:
+        record_audit_entry(
+            actor_label=_actor(request),
+            action="Menyelesaikan peringatan (resolve)",
+            target=alert.title,
+        )
+        messages.success(request, "Peringatan berhasil ditandai teratasi.")
+    return redirect("analytics:alert_detail", alert_id=alert.pk)
+
+
+@require_page("insiden")
+@require_writer_role
+@require_POST
+def alert_reopen(request, alert_id):
+    """FR-LC-006: Buka kembali alert melalui service layer."""
+    from .models import Alert
+
+    alert = _get_alert(request, alert_id)
+    note = (request.POST.get("note") or "").strip()
+    try:
+        services.reopen_alert(alert.pk, request.user, note=note)
+    except Alert.DoesNotExist:
+        raise Http404("Peringatan tidak ditemukan.")
+    except PermissionDeniedError as exc:
+        raise PermissionDenied(str(exc))
+    except TanggapError as exc:
+        messages.error(request, str(exc))
+    else:
+        record_audit_entry(
+            actor_label=_actor(request),
+            action="Membuka kembali peringatan (reopen)",
+            target=alert.title,
+        )
+        messages.success(request, "Peringatan dibuka kembali untuk penugasan ulang.")
+    return redirect("analytics:alert_detail", alert_id=alert.pk)
+
+
+@require_page("insiden")
+@require_writer_role
+@require_POST
+def alert_convert(request, alert_id):
+    """FR-IN-001: Konversi alert menjadi Incident melalui service layer dan buka War Room."""
+    from .models import Alert
+
+    alert = _get_alert(request, alert_id)
+    title = (request.POST.get("title") or "").strip() or None
+    note = (request.POST.get("note") or "").strip()
+    try:
+        incident = services.convert_alert_to_incident(
+            alert.pk, request.user, title=title, note=note
+        )
+    except Alert.DoesNotExist:
+        raise Http404("Peringatan tidak ditemukan.")
+    except PermissionDeniedError as exc:
+        raise PermissionDenied(str(exc))
+    except TanggapError as exc:
+        messages.error(request, str(exc))
+        return redirect("analytics:alert_detail", alert_id=alert.pk)
+
+    record_audit_entry(
+        actor_label=_actor(request),
+        action="Mengonversi peringatan menjadi insiden",
+        target=f"{alert.title} → Incident #{incident.pk}",
+    )
+    messages.success(request, f"Peringatan dikonversi menjadi Insiden #{incident.pk}.")
+    return redirect("analytics:war_room_incident", incident_id=incident.pk)
 
 
 @require_page("insiden")

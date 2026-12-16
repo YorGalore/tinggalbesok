@@ -1,0 +1,206 @@
+{% extends "core/base_dashboard.html" %}
+{% block title %}Peringatan #{{ alert.id }}: {{ alert.title }}{% endblock %}
+{% block content %}
+<div class="incident-detail-head severity-{{ alert.severity }}">
+  <div class="incident-detail-tags">
+    <span class="pantau-badge {% if alert.severity == 'critical' %}pantau-badge-negative{% elif alert.severity == 'warning' %}pantau-badge-warning{% else %}pantau-badge-info{% endif %}">
+      {{ alert.get_severity_display }}
+    </span>
+    <span class="pantau-badge {% if alert.status == 'new' %}pantau-badge-negative{% elif alert.status == 'assigned' %}pantau-badge-info{% elif alert.status == 'resolved' %}pantau-badge-positive{% elif alert.status == 'reopened' %}pantau-badge-warning{% else %}pantau-badge-neutral{% endif %}">
+      {{ alert.get_status_display }}
+    </span>
+    <span class="incident-card-meta"><span>Peringatan #{{ alert.id }}</span></span>
+    <span class="incident-card-meta"><span>Aturan: {{ alert.rule.name }}</span></span>
+  </div>
+  <h1 class="incident-detail-title">{{ alert.title }}</h1>
+  <div class="incident-detail-stats">
+    <div class="incident-stat">
+      <span class="incident-stat-value">{% if alert.assignee %}{{ alert.assignee.username }}{% else %}Belum ditugaskan{% endif %}</span>
+      <span class="incident-stat-label">Pemilik Saat Ini</span>
+    </div>
+    <div class="incident-stat">
+      <span class="incident-stat-value">{{ alert.triggered_at|date:"d M Y H:i" }} WIB</span>
+      <span class="incident-stat-label">Dipicu</span>
+    </div>
+    <div class="incident-stat">
+      <span class="incident-stat-value">{% if alert.status_changed_at %}{{ alert.status_changed_at|date:"d M Y H:i" }} WIB{% else %}—{% endif %}</span>
+      <span class="incident-stat-label">Transisi Terakhir</span>
+    </div>
+  </div>
+</div>
+
+<div class="incident-detail-grid">
+  <div class="pantau-card incident-narrative">
+    <div class="incident-narrative-block">
+      <div class="incident-narrative-head"><h3>Ringkasan Peringatan</h3></div>
+      <div class="incident-narrative-body">
+        <p>{{ alert.detail|linebreaksbr }}</p>
+        <p class="incident-action-note">Aturan pemicu: <strong>{{ alert.rule.name }}</strong> ({{ alert.rule.condition_summary }})</p>
+      </div>
+    </div>
+
+    <div class="incident-narrative-block">
+      <div class="incident-narrative-head">
+        <h3>Riwayat Transisi (Audit Log)</h3>
+        <span class="pantau-muted">Kronologis (WIB)</span>
+      </div>
+      <ol class="incident-timeline">
+        {% for trans in transitions %}
+          <li class="incident-timeline-item kind-{{ trans.action }}">
+            <div class="incident-timeline-time">
+              {{ trans.created_at|date:"d M Y · H:i" }} WIB
+              &middot;
+              <span>{{ trans.get_action_display }}</span>
+            </div>
+            <div class="incident-timeline-desc">
+              <strong>{{ trans.from_status|default:"—" }} &rarr; {{ trans.to_status }}</strong>
+              {% if trans.assignee_to %}
+                <div>Ditugaskan ke: <strong>{{ trans.assignee_to.username }}</strong>{% if trans.assignee_from %} (dari {{ trans.assignee_from.username }}){% endif %}</div>
+              {% elif trans.assignee_from %}
+                <div>Pemilik sebelumnya: {{ trans.assignee_from.username }}</div>
+              {% endif %}
+              {% if trans.note %}
+                <div>{{ trans.note }}</div>
+              {% endif %}
+            </div>
+            <div class="incident-timeline-by">Oleh: {% if trans.actor %}{{ trans.actor.username }}{% else %}sistem{% endif %}</div>
+          </li>
+        {% empty %}
+          <li class="incident-timeline-item">Belum ada riwayat transisi tercatat.</li>
+        {% endfor %}
+      </ol>
+    </div>
+  </div>
+
+  <aside class="pantau-card incident-action-panel">
+    <div class="incident-action-group">
+      <span class="incident-action-label">Navigasi</span>
+      <a href="{% url 'analytics:alert_list' %}" class="pantau-btn-outline" style="display:inline-block;text-align:center;width:100%;">Kembali ke Daftar Peringatan</a>
+    </div>
+
+    {% if incident %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">War Room Insiden</span>
+      <p class="incident-attribution-hint">Peringatan ini sudah dikonversi menjadi <strong>Insiden #{{ incident.id }}: {{ incident.title }}</strong>.</p>
+      <a href="{% url 'analytics:war_room_incident' incident.pk %}" class="pantau-btn-dark" style="display:inline-block;text-align:center;width:100%;">Buka War Room Insiden #{{ incident.id }}</a>
+    </div>
+    {% endif %}
+
+    {% if can_acknowledge %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Akui Peringatan (Acknowledge)</span>
+      <form method="post" action="{% url 'analytics:alert_acknowledge' alert.pk %}">
+        {% csrf_token %}
+        <textarea name="note" rows="2" class="incident-response-textarea" placeholder="Catatan awal (opsional)"></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-dark" style="width:100%;">Acknowledge</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if can_assign_self %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Ambil Penugasan</span>
+      <form method="post" action="{% url 'analytics:alert_assign' alert.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="assignee" value="{{ request.user.pk }}">
+        <textarea name="note" rows="2" class="incident-response-textarea" placeholder="Catatan penugasan (opsional)"></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-primary" style="width:100%;">Ambil / Assign ke Saya</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if can_assign_others %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Tugaskan ke Analis (Koordinator)</span>
+      <form method="post" action="{% url 'analytics:alert_assign' alert.pk %}">
+        {% csrf_token %}
+        <div class="incident-action-row" style="margin-bottom:0.5rem;">
+          <select name="assignee" required>
+            {% for analyst in assignable_analysts %}
+              <option value="{{ analyst.pk }}">{{ analyst.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <textarea name="note" rows="2" class="incident-response-textarea" placeholder="Catatan penugasan (opsional)"></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-outline" style="width:100%;">Tugaskan</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if can_reassign %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Tugaskan Ulang (Reassign)</span>
+      <form method="post" action="{% url 'analytics:alert_assign' alert.pk %}">
+        {% csrf_token %}
+        <div class="incident-action-row" style="margin-bottom:0.5rem;">
+          <select name="assignee" required>
+            {% for analyst in assignable_analysts %}
+              <option value="{{ analyst.pk }}">{{ analyst.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <textarea name="note" rows="2" class="incident-response-textarea" placeholder="Alasan pengalihan tugas (opsional)"></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-outline" style="width:100%;">Tugaskan Ulang</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if can_resolve %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Selesaikan Peringatan (Resolve)</span>
+      <form method="post" action="{% url 'analytics:alert_resolve' alert.pk %}">
+        {% csrf_token %}
+        <textarea name="note" rows="3" class="incident-response-textarea" placeholder="Wajib isi ringkasan penyelesaian..." required></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-dark" style="width:100%;">Tandai Teratasi</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if can_reopen %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Buka Kembali (Reopen)</span>
+      <form method="post" action="{% url 'analytics:alert_reopen' alert.pk %}">
+        {% csrf_token %}
+        <textarea name="note" rows="3" class="incident-response-textarea" placeholder="Wajib isi alasan membuka kembali peringatan..." required></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-outline" style="width:100%;">Buka Kembali</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if can_convert %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Eskalasi ke War Room</span>
+      <form method="post" action="{% url 'analytics:alert_convert' alert.pk %}">
+        {% csrf_token %}
+        <input type="text" name="title" placeholder="Judul insiden (kosongkan untuk judul alert)" style="width:100%;margin-bottom:0.5rem;">
+        <textarea name="note" rows="2" class="incident-response-textarea" placeholder="Catatan eskalasi (opsional)"></textarea>
+        <div class="incident-response-actions" style="margin-top:0.5rem;">
+          <button type="submit" class="pantau-btn-primary" style="width:100%;">Konversi ke Incident</button>
+        </div>
+      </form>
+    </div>
+    {% endif %}
+
+    {% if not has_any_action %}
+    <div class="incident-action-group">
+      <span class="incident-action-label">Aksi</span>
+      <p class="incident-action-note">Tidak ada aksi transisi yang tersedia untuk status dan peran Anda saat ini.</p>
+    </div>
+    {% endif %}
+
+    <p class="incident-action-note">Seluruh perubahan status dijalankan melalui service layer atomik dan tercatat permanen di audit log.</p>
+  </aside>
+</div>
+{% endblock %}

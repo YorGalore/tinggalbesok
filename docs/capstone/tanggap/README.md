@@ -28,7 +28,7 @@
 | 03 | Resolve + Reopen | Arnold | 2 | +15 | SELESAI (+17 tests) |
 | 04 | Incident + War Room | Ajie | 4 | +20 | SELESAI (+39 tests) |
 | 05 | Notifikasi Outbox + Retry | Matthew | 4 | +18 | Belum |
-| 06 | Perluasan UI | Ajie | 3 | +12 | Belum |
+| 06 | Perluasan UI | Ajie | 3 | +12 | SELESAI (+25 tests) |
 | 07 | Pengujian Keamanan | Matthew | 3 | +25 | Belum |
 | 08 | Dashboard Beban Kerja | Ajie | 2 | +5 | Belum (Could) |
 | 09 | UAT | Semua | 2 minggu | — | Belum |
@@ -155,6 +155,7 @@ pantau/
 │   │   ├── test_resolve_reopen.py           # Plan 03
 │   │   ├── test_war_room.py                 # Plan 04
 │   │   ├── test_incident_alert_migration.py # Plan 04 (migrasi 2 tenant)
+│   │   ├── test_alert_ui.py                 # Plan 06
 │   │   ├── test_alert_security.py           # Plan 07
 │   │   └── test_notification_outbox.py      # Plan 05
 │   └── views.py               # Extend untuk war_room_incident, alert_list, alert_detail
@@ -182,3 +183,4 @@ pantau/
 
 **v0.1** — 2026-12-09: Plan awal (Arnold/Ajie/Matthew)
 **v0.2** — 2026-12-15: Update status Plan 02–04 selesai dan daftar file aktual Plan 04 (Ajie)
+**v0.3** — 2026-12-16: Update status Plan 06 selesai di atas staging pasca PR #54 (Ajie)

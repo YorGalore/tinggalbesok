@@ -431,6 +431,7 @@ class AlertTransition(models.Model):
 | 2026-12-16 | Migrasi Plan 04 memakai nomor `0032_incident_alert_link` (bergantung pada `0031_alert_resolved_at` dari PR #53); layanan War Room menyelaraskan isolasi `AnalystProfile.project` (BUG-02) dengan fallback aman untuk profil legacy `project=None`; `IncidentEvent` append-only tetap mempertahankan `CASCADE` pada FK `incident` | Plan 04 Step 1–2 |
 | 2026-12-15 | Route War Room Incident memakai `/insiden/<id>/war-room/` dan `/insiden/<id>/war-room/catat/` mengikuti mount root `pantau/urls.py` dan decorator `@require_page`/`@require_writer_role`/`@require_POST` | TBD-REPO-05, SRS §8.2 |
 | 2026-12-15 | `ROLE_SUPER_ADMIN` ikut diizinkan pada `convert_alert_to_incident`, `add_incident_note`, dan `war_room_incident` selaras `FR-1A.3` dan akun demo `dewi.anjani` | TBD-REPO-03, SRS §9.2 |
+| 2026-12-16 | Plan 06 memakai route `/peringatan/`, `/peringatan/<id>/`, dan 5 endpoint POST aksi terpisah (`@require_page("insiden")`, `@require_writer_role`, `@require_POST`) dengan `_active_alert_project` selaras BUG-02 (`AnalystProfile.project`), memakai field asli `Alert` (`rule`, `detail`, `triggered_at`) tanpa mengubah fungsi Plan 02–03 di `services.py` | TBD-REPO-01, TBD-REPO-05, SRS §8.2 |
 
 ---
 

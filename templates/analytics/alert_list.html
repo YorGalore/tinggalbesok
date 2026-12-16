@@ -6,6 +6,9 @@
     <span class="incident-eyebrow">Manajemen Alert &amp; Siklus Tanggap</span>
     <h1 class="pantau-page-title">Daftar Peringatan</h1>
   </div>
+  {% if analyst_profile and analyst_profile.role == "tenant_admin" or analyst_profile and analyst_profile.role == "super_admin" %}
+    <a href="{% url 'analytics:workload_dashboard' %}" class="pantau-btn-outline">Dashboard Beban Kerja</a>
+  {% endif %}
 </div>
 
 <div class="incident-kpi-strip">

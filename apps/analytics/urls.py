@@ -33,6 +33,7 @@ urlpatterns = [
     path("taksonomi/gabung/<int:history_id>/batal/", views.unmerge_issues, name="unmerge_issues"),
     path("insiden/", views.insiden, name="insiden"),
     path("peringatan/", views.alert_list, name="alert_list"),
+    path("peringatan/beban-kerja/", views.workload_dashboard, name="workload_dashboard"),
     path("peringatan/<int:alert_id>/", views.alert_detail, name="alert_detail"),
     path("peringatan/<int:alert_id>/acknowledge/", views.alert_acknowledge, name="alert_acknowledge"),
     path("peringatan/<int:alert_id>/assign/", views.alert_assign, name="alert_assign"),

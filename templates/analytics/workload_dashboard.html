@@ -1,0 +1,119 @@
+{% extends "core/base_dashboard.html" %}
+{% block title %}Dashboard Beban Kerja{% endblock %}
+{% block content %}
+<div class="incident-head">
+  <div class="incident-head-titles">
+    <span class="incident-eyebrow">Koordinasi Penugasan Tanggap</span>
+    <h1 class="pantau-page-title">Dashboard Beban Kerja</h1>
+  </div>
+  <a href="{% url 'analytics:alert_list' %}" class="pantau-btn-outline">Kembali ke Daftar Peringatan</a>
+</div>
+
+<div class="incident-kpi-strip">
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Total Peringatan</div>
+    <div class="incident-kpi-value">{{ status_totals.total }}</div>
+    <div class="incident-kpi-hint">seluruh status proyek aktif</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Belum Ditugaskan</div>
+    <div class="incident-kpi-value{% if unassigned.total %} is-critical{% endif %}">{{ unassigned.total }}</div>
+    <div class="incident-kpi-hint">{{ unassigned.new }} baru &middot; {{ unassigned.acknowledged }} diakui &middot; {{ unassigned.reopened }} dibuka kembali{% if unassigned.resolved %} &middot; {{ unassigned.resolved }} teratasi{% endif %}</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Sedang Ditangani</div>
+    <div class="incident-kpi-value">{{ status_totals.assigned }}</div>
+    <div class="incident-kpi-hint">status Ditugaskan (Assigned)</div>
+  </div>
+  <div class="incident-kpi">
+    <div class="incident-kpi-label">Teratasi</div>
+    <div class="incident-kpi-value">{{ status_totals.resolved }}</div>
+    <div class="incident-kpi-hint">status Resolved</div>
+  </div>
+</div>
+
+<div class="pantau-card" style="margin-bottom:1.25rem;">
+  <div class="incident-narrative-head" style="margin-bottom:0.75rem;">
+    <h3>Peringatan Belum Ditugaskan</h3>
+    <a href="{% url 'analytics:alert_list' %}?assignee=unassigned" class="pantau-btn-primary">Lihat Semua ({{ unassigned.total }})</a>
+  </div>
+  <div class="pantau-table-scroll">
+    <table class="pantau-table">
+      <thead>
+        <tr>
+          <th>Kategori</th>
+          <th>Baru</th>
+          <th>Diakui</th>
+          <th>Dibuka Kembali</th>
+          <th>Teratasi (Tanpa Pemilik)</th>
+          <th>Total Belum Ditugaskan</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Belum Ditugaskan</strong></td>
+          <td class="mono">{{ unassigned.new }}</td>
+          <td class="mono">{{ unassigned.acknowledged }}</td>
+          <td class="mono">{{ unassigned.reopened }}</td>
+          <td class="mono">{{ unassigned.resolved }}</td>
+          <td class="mono"><strong>{{ unassigned.total }}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="pantau-card">
+  <div class="incident-narrative-head" style="margin-bottom:0.75rem;">
+    <h3>Distribusi Beban Kerja per Analis</h3>
+    <span class="pantau-muted">Diurutkan dari jumlah Ditugaskan tertinggi</span>
+  </div>
+  <div class="pantau-table-scroll">
+    <table class="pantau-table">
+      <thead>
+        <tr>
+          <th>Analis</th>
+          <th>Ditugaskan (Aktif)</th>
+          <th>Proporsi Beban</th>
+          <th>Teratasi</th>
+          <th>Total</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in by_analyst %}
+        <tr>
+          <td>
+            <strong>{{ item.analyst.username }}</strong>
+            {% if item.analyst.get_full_name %}
+              <div class="pantau-alert-detail">{{ item.analyst.get_full_name }} &middot; {{ item.analyst.analyst_profile.get_role_display }}</div>
+            {% else %}
+              <div class="pantau-alert-detail">{{ item.analyst.analyst_profile.get_role_display }}</div>
+            {% endif %}
+          </td>
+          <td class="mono">
+            <span class="pantau-badge pantau-badge-info">{{ item.assigned }}</span>
+          </td>
+          <td style="min-width:140px;">
+            <div style="background:#EEF2F5;border-radius:4px;height:10px;overflow:hidden;">
+              <div style="background:#0E7C86;height:100%;width:{{ item.assigned_pct }}%;"></div>
+            </div>
+          </td>
+          <td class="mono">{{ item.resolved }}</td>
+          <td class="mono"><strong>{{ item.total }}</strong></td>
+          <td>
+            <a href="{% url 'analytics:alert_list' %}?assignee={{ item.analyst.id }}" class="pantau-btn-outline">Lihat Peringatan</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="6" class="pantau-muted" style="text-align:center;padding:1.5rem;">
+            Belum ada peringatan yang ditugaskan kepada analis pada proyek ini.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -428,6 +428,9 @@ class AlertTransition(models.Model):
 | 2026-12-09 | Status alert extend (tambah 3 nilai), bukan replace | TBD-REPO-12 |
 | 2026-12-09 | Backfill `ACTIVE` → `NEW`, `RESOLVED` tetap | DR-041 |
 | 2026-12-09 | OQ-01...11 diputuskan sesuai tabel | Semua OQ |
+| 2026-12-16 | Migrasi Plan 04 memakai nomor `0032_incident_alert_link` (bergantung pada `0031_alert_resolved_at` dari PR #53); layanan War Room menyelaraskan isolasi `AnalystProfile.project` (BUG-02) dengan fallback aman untuk profil legacy `project=None`; `IncidentEvent` append-only tetap mempertahankan `CASCADE` pada FK `incident` | Plan 04 Step 1–2 |
+| 2026-12-15 | Route War Room Incident memakai `/insiden/<id>/war-room/` dan `/insiden/<id>/war-room/catat/` mengikuti mount root `pantau/urls.py` dan decorator `@require_page`/`@require_writer_role`/`@require_POST` | TBD-REPO-05, SRS §8.2 |
+| 2026-12-15 | `ROLE_SUPER_ADMIN` ikut diizinkan pada `convert_alert_to_incident`, `add_incident_note`, dan `war_room_incident` selaras `FR-1A.3` dan akun demo `dewi.anjani` | TBD-REPO-03, SRS §9.2 |
 
 ---
 

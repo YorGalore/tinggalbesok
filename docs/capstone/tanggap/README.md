@@ -24,9 +24,9 @@
 |---|---|---|---|---|---|
 | 00 | Discovery & Kontrak | Semua | 1 | — | SELESAI |
 | 01 | State Machine + Migrasi | Arnold | 3 | +15 | SELESAI (+21 tests) |
-| 02 | Acknowledge + Assign | Arnold | 3 | +25 | SELESAI (+21 tests, 11 passing) |
-| 03 | Resolve + Reopen | Arnold | 2 | +15 | Belum |
-| 04 | Incident + War Room | Ajie | 4 | +20 | Belum |
+| 02 | Acknowledge + Assign | Arnold | 3 | +25 | SELESAI (+21 tests) |
+| 03 | Resolve + Reopen | Arnold | 2 | +15 | SELESAI (+17 tests) |
+| 04 | Incident + War Room | Ajie | 4 | +20 | SELESAI (+39 tests) |
 | 05 | Notifikasi Outbox + Retry | Matthew | 4 | +18 | Belum |
 | 06 | Perluasan UI | Ajie | 3 | +12 | Belum |
 | 07 | Pengujian Keamanan | Matthew | 3 | +25 | Belum |
@@ -144,15 +144,20 @@ pantau/
 │   ├── services.py            # BARU: satu-satunya jalur transisi
 │   ├── exceptions.py          # BARU: InvalidTransitionError, dll
 │   ├── migrations/
-│   │   ├── 00XX_alert_lifecycle.py
-│   │   ├── 00YY_incident_alert_link.py
+│   │   ├── 0029_alert_lifecycle.py
+│   │   ├── 0030_alert_transition.py
+│   │   ├── 0031_alert_resolved_at.py
+│   │   ├── 0032_incident_alert_link.py
 │   │   └── 00ZZ_notification_outbox_fields.py
 │   ├── tests/
-│   │   ├── test_alert_lifecycle.py        # Plan 01-03
-│   │   ├── test_alert_security.py         # Plan 07
-│   │   ├── test_war_room.py               # Plan 04
-│   │   └── test_notification_outbox.py    # Plan 05
-│   └── views.py               # Extend untuk alert_list, alert_detail
+│   │   ├── test_alert_lifecycle.py          # Plan 01
+│   │   ├── test_acknowledge_assign.py       # Plan 02
+│   │   ├── test_resolve_reopen.py           # Plan 03
+│   │   ├── test_war_room.py                 # Plan 04
+│   │   ├── test_incident_alert_migration.py # Plan 04 (migrasi 2 tenant)
+│   │   ├── test_alert_security.py           # Plan 07
+│   │   └── test_notification_outbox.py      # Plan 05
+│   └── views.py               # Extend untuk war_room_incident, alert_list, alert_detail
 ├── templates/analytics/
 │   ├── alert_list.html        # Plan 06
 │   ├── alert_detail.html      # Plan 06
@@ -176,3 +181,4 @@ pantau/
 ## Versi
 
 **v0.1** — 2026-12-09: Plan awal (Arnold/Ajie/Matthew)
+**v0.2** — 2026-12-15: Update status Plan 02–04 selesai dan daftar file aktual Plan 04 (Ajie)

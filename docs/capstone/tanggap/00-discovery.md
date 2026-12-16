@@ -432,6 +432,7 @@ class AlertTransition(models.Model):
 | 2026-12-15 | Route War Room Incident memakai `/insiden/<id>/war-room/` dan `/insiden/<id>/war-room/catat/` mengikuti mount root `pantau/urls.py` dan decorator `@require_page`/`@require_writer_role`/`@require_POST` | TBD-REPO-05, SRS §8.2 |
 | 2026-12-15 | `ROLE_SUPER_ADMIN` ikut diizinkan pada `convert_alert_to_incident`, `add_incident_note`, dan `war_room_incident` selaras `FR-1A.3` dan akun demo `dewi.anjani` | TBD-REPO-03, SRS §9.2 |
 | 2026-12-16 | Plan 06 memakai route `/peringatan/`, `/peringatan/<id>/`, dan 5 endpoint POST aksi terpisah (`@require_page("insiden")`, `@require_writer_role`, `@require_POST`) dengan `_active_alert_project` selaras BUG-02 (`AnalystProfile.project`), memakai field asli `Alert` (`rule`, `detail`, `triggered_at`) tanpa mengubah fungsi Plan 02–03 di `services.py` | TBD-REPO-01, TBD-REPO-05, SRS §8.2 |
+| 2026-12-16 | Plan 08 menempatkan `get_workload_dashboard` di `apps/analytics/selectors.py`, route `/peringatan/beban-kerja/` dibatasi `ROLE_TENANT_ADMIN`/`ROLE_SUPER_ADMIN` dengan `_active_alert_project` (BUG-02), memakai visual bar CSS murni tanpa CDN, dan memetakan status legacy `active` ke bucket `Baru` agar rincian selalu konsisten dengan total | Plan 08, SRS §6.6, §9.2 |
 
 ---
 

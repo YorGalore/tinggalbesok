@@ -130,6 +130,13 @@ class AnalystProfile(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="analyst_profile"
     )
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, related_name="analysts")
+    project = models.ForeignKey(
+        "core.Project",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="analysts",
+    )
     role_label = models.CharField(max_length=100, default="Analis Humas")
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=ROLE_ANALYST)
 

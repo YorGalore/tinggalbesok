@@ -36,12 +36,13 @@ ALLOWED_TRANSITIONS = {
 
 
 def _get_active_project_for_user(user):
-    """FR-SEC-001: Tenant isolation helper.
+    """FR-SEC-001: Project isolation helper.
     
-    Returns first project of user's tenant.
+    Returns user's assigned project. If user has no project, returns None
+    and service calls will raise Alert.DoesNotExist.
     """
     try:
-        return user.analyst_profile.tenant.projects.first()
+        return user.analyst_profile.project
     except AttributeError:
         return None
 
@@ -88,7 +89,7 @@ def acknowledge_alert(alert_id: int, actor: User, note: str = "") -> Alert:
     project = _get_active_project_for_user(actor)
     
     # Refetch actor to avoid stale cached profile
-    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    actor = User.objects.select_related('analyst_profile__project').get(pk=actor.pk)
     
     alert = (
         Alert.objects
@@ -163,7 +164,7 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
     project = _get_active_project_for_user(actor)
     
     # Refetch actor to avoid stale cached profile
-    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    actor = User.objects.select_related('analyst_profile__project').get(pk=actor.pk)
     
     alert = (
         Alert.objects
@@ -183,7 +184,7 @@ def assign_alert(alert_id: int, actor: User, assignee: User, note: str = "") -> 
     # 4. Validate assignee (FR-AS-003)
     # Refetch assignee to avoid stale profile
     try:
-        assignee = User.objects.select_related('analyst_profile').get(pk=assignee.pk)
+        assignee = User.objects.select_related('analyst_profile__project').get(pk=assignee.pk)
     except User.DoesNotExist:
         raise InvalidAssigneeError("User tidak ditemukan")
     
@@ -267,7 +268,7 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
     project = _get_active_project_for_user(actor)
     
     # Refetch actor to avoid stale cached profile
-    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    actor = User.objects.select_related('analyst_profile__project').get(pk=actor.pk)
     
     alert = (
         Alert.objects
@@ -290,7 +291,7 @@ def reassign_alert(alert_id: int, actor: User, new_assignee: User, note: str = "
     
     # Validate assignee (sama dengan assign)
     # Refetch to avoid stale profile
-    new_assignee = User.objects.select_related('analyst_profile').get(pk=new_assignee.pk)
+    new_assignee = User.objects.select_related('analyst_profile__project').get(pk=new_assignee.pk)
     
     if not new_assignee.is_active:
         raise InvalidAssigneeError("Pengguna tidak aktif")
@@ -364,7 +365,7 @@ def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
     project = _get_active_project_for_user(actor)
     
     # Refetch actor to avoid stale cached profile
-    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    actor = User.objects.select_related('analyst_profile__project').get(pk=actor.pk)
     
     alert = (
         Alert.objects
@@ -390,7 +391,8 @@ def resolve_alert(alert_id: int, actor: User, note: str) -> Alert:
     from_status = alert.status
     alert.status = Alert.STATUS_RESOLVED
     alert.status_changed_at = timezone.now()
-    alert.save(update_fields=['status', 'status_changed_at'])
+    alert.resolved_at = timezone.now()
+    alert.save(update_fields=['status', 'status_changed_at', 'resolved_at'])
     
     # 6. Audit
     AlertTransition.objects.create(
@@ -448,7 +450,7 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
     project = _get_active_project_for_user(actor)
     
     # Refetch actor to avoid stale cached profile
-    actor = User.objects.select_related('analyst_profile').get(pk=actor.pk)
+    actor = User.objects.select_related('analyst_profile__project').get(pk=actor.pk)
     
     alert = (
         Alert.objects
@@ -472,7 +474,8 @@ def reopen_alert(alert_id: int, actor: User, note: str) -> Alert:
     alert.status = Alert.STATUS_REOPENED
     alert.assignee = None  # Dikosongkan, harus assign ulang
     alert.status_changed_at = timezone.now()
-    alert.save(update_fields=['status', 'assignee', 'status_changed_at'])
+    alert.resolved_at = None  # Clear resolved timestamp
+    alert.save(update_fields=['status', 'assignee', 'status_changed_at', 'resolved_at'])
     
     # 6. Audit (pemilik lama tersimpan)
     AlertTransition.objects.create(

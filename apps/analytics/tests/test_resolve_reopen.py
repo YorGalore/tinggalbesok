@@ -24,15 +24,19 @@ from apps.analytics.exceptions import (
 )
 
 
-def set_profile(user, tenant, role):
+def set_profile(user, tenant, role, project=None):
     """Set user profile, tolerating signal-created profiles."""
     try:
         profile = AnalystProfile.objects.get(user=user)
         profile.tenant = tenant
         profile.role = role
-        profile.save(update_fields=['tenant', 'role'])
+        profile.project = project
+        profile.save(update_fields=['tenant', 'role', 'project'])
     except AnalystProfile.DoesNotExist:
-        profile = AnalystProfile.objects.create(user=user, tenant=tenant, role=role)
+        profile = AnalystProfile.objects.create(user=user, tenant=tenant, role=role, project=project)
+    
+    # Refresh user to clear cached analyst_profile relation
+    user.refresh_from_db()
     return profile
 
 
@@ -46,13 +50,13 @@ class ResolveTestCase(TestCase):
         
         # Users with profiles
         self.analyst = User.objects.create_user(username="analyst", password="test")
-        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.coordinator = User.objects.create_user(username="coordinator", password="test")
-        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN)
+        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN, self.project)
         
         self.viewer = User.objects.create_user(username="viewer", password="test")
-        set_profile(self.viewer, self.tenant, AnalystProfile.ROLE_VIEWER)
+        set_profile(self.viewer, self.tenant, AnalystProfile.ROLE_VIEWER, self.project)
         
         # AlertRule
         self.rule = AlertRule.objects.create(
@@ -87,16 +91,23 @@ class ResolveTestCase(TestCase):
         )
         
         # When
+        before = timezone.now()
         result = resolve_alert(
             alert.id,
             self.analyst,
             note="Sudah ditindaklanjuti, insiden selesai"
         )
+        after = timezone.now()
         
         # Then
         self.assertEqual(result.status, Alert.STATUS_RESOLVED)
         self.assertEqual(result.assignee, self.analyst)  # Dipertahankan
         self.assertIsNotNone(result.status_changed_at)
+        
+        # BUG-01 fix: resolved_at field set
+        self.assertIsNotNone(result.resolved_at)
+        self.assertGreaterEqual(result.resolved_at, before)
+        self.assertLessEqual(result.resolved_at, after)
         
         # Audit
         trans = AlertTransition.objects.get(alert=alert)
@@ -136,7 +147,7 @@ class ResolveTestCase(TestCase):
         )
         
         other_analyst = User.objects.create_user(username="other", password="test")
-        set_profile(other_analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(other_analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         with self.assertRaises(PermissionDeniedError):
             resolve_alert(alert.id, other_analyst, note="Test")
@@ -200,13 +211,13 @@ class ReopenTestCase(TestCase):
         
         # Users with profiles
         self.analyst = User.objects.create_user(username="analyst", password="test")
-        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.coordinator = User.objects.create_user(username="coordinator", password="test")
-        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN)
+        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN, self.project)
         
         self.viewer = User.objects.create_user(username="viewer", password="test")
-        set_profile(self.viewer, self.tenant, AnalystProfile.ROLE_VIEWER)
+        set_profile(self.viewer, self.tenant, AnalystProfile.ROLE_VIEWER, self.project)
         
         # AlertRule
         self.rule = AlertRule.objects.create(
@@ -239,6 +250,8 @@ class ReopenTestCase(TestCase):
             status=Alert.STATUS_RESOLVED,
             assignee=self.analyst,
         )
+        alert.resolved_at = timezone.now()
+        alert.save(update_fields=['resolved_at'])
         
         # When
         result = reopen_alert(
@@ -251,6 +264,9 @@ class ReopenTestCase(TestCase):
         self.assertEqual(result.status, Alert.STATUS_REOPENED)
         self.assertIsNone(result.assignee)  # DIKOSONGKAN
         self.assertIsNotNone(result.status_changed_at)
+        
+        # BUG-01 fix: resolved_at cleared
+        self.assertIsNone(result.resolved_at)
         
         # Audit mencatat pemilik lama
         trans = AlertTransition.objects.get(alert=alert)
@@ -371,10 +387,10 @@ class FullLifecycleTestCase(TestCase):
         
         # Users with profiles
         self.analyst = User.objects.create_user(username="analyst", password="test")
-        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.coordinator = User.objects.create_user(username="coordinator", password="test")
-        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN)
+        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN, self.project)
         
         # AlertRule
         self.rule = AlertRule.objects.create(
@@ -456,7 +472,7 @@ class FullLifecycleTestCase(TestCase):
         alert = self._create_alert(status=Alert.STATUS_NEW)
         
         other_analyst = User.objects.create_user(username="other", password="test")
-        set_profile(other_analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(other_analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         # acknowledge → assign → reassign → resolve → reopen
         acknowledge_alert(alert.id, self.coordinator)

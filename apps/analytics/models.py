@@ -452,6 +452,7 @@ class Alert(models.Model):
         related_name="assigned_alerts",
     )
     status_changed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    resolved_at = models.DateTimeField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ["-triggered_at"]

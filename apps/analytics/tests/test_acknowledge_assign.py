@@ -20,11 +20,13 @@ from apps.analytics.exceptions import (
 )
 
 
-def set_profile(user, tenant, role):
+def set_profile(user, tenant, role, project=None):
     """Set user profile, tolerating signal-created profiles."""
     profile, _ = AnalystProfile.objects.update_or_create(
-        user=user, defaults={"tenant": tenant, "role": role}
+        user=user, defaults={"tenant": tenant, "role": role, "project": project}
     )
+    # Refresh user to clear cached analyst_profile relation
+    user.refresh_from_db()
     return profile
 
 
@@ -38,13 +40,13 @@ class AcknowledgeTestCase(TestCase):
         
         # Users with profiles
         self.analyst = User.objects.create_user(username="analyst", password="test")
-        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.coordinator = User.objects.create_user(username="coordinator", password="test")
-        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN)
+        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN, self.project)
         
         self.viewer = User.objects.create_user(username="viewer", password="test")
-        set_profile(self.viewer, self.tenant, AnalystProfile.ROLE_VIEWER)
+        set_profile(self.viewer, self.tenant, AnalystProfile.ROLE_VIEWER, self.project)
         
         # AlertRule
         self.rule = AlertRule.objects.create(
@@ -165,13 +167,13 @@ class AssignTestCase(TestCase):
         
         # Users with profiles
         self.analyst = User.objects.create_user(username="analyst", password="test")
-        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.analyst2 = User.objects.create_user(username="analyst2", password="test")
-        set_profile(self.analyst2, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst2, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.coordinator = User.objects.create_user(username="coordinator", password="test")
-        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN)
+        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN, self.project)
         
         # AlertRule
         self.rule = AlertRule.objects.create(
@@ -233,7 +235,7 @@ class AssignTestCase(TestCase):
         """FR-AS-003: Assignee nonaktif ditolak."""
         alert = self._create_alert(status=Alert.STATUS_ACKNOWLEDGED)
         inactive = User.objects.create_user(username="inactive", is_active=False)
-        set_profile(inactive, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(inactive, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         with self.assertRaises(InvalidAssigneeError, msg="tidak aktif"):
             assign_alert(alert.id, self.coordinator, inactive)
@@ -244,8 +246,9 @@ class AssignTestCase(TestCase):
         
         # Analyst di tenant lain
         other_tenant = Tenant.objects.create(name="Other Tenant")
+        other_project = Project.objects.create(tenant=other_tenant, name="Other Project")
         other_analyst = User.objects.create_user(username="other")
-        set_profile(other_analyst, other_tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(other_analyst, other_tenant, AnalystProfile.ROLE_ANALYST, other_project)
         
         with self.assertRaises(InvalidAssigneeError, msg="beda project"):
             assign_alert(alert.id, self.coordinator, other_analyst)
@@ -254,7 +257,7 @@ class AssignTestCase(TestCase):
         """FR-AS-003: Viewer tidak bisa jadi assignee."""
         alert = self._create_alert(status=Alert.STATUS_ACKNOWLEDGED)
         viewer = User.objects.create_user(username="viewer")
-        set_profile(viewer, self.tenant, AnalystProfile.ROLE_VIEWER)
+        set_profile(viewer, self.tenant, AnalystProfile.ROLE_VIEWER, self.project)
         
         with self.assertRaises(InvalidAssigneeError, msg="harus analis"):
             assign_alert(alert.id, self.coordinator, viewer)
@@ -297,13 +300,13 @@ class ReassignTestCase(TestCase):
         
         # Users with profiles
         self.analyst = User.objects.create_user(username="analyst", password="test")
-        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.analyst2 = User.objects.create_user(username="analyst2", password="test")
-        set_profile(self.analyst2, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(self.analyst2, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         
         self.coordinator = User.objects.create_user(username="coordinator", password="test")
-        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN)
+        set_profile(self.coordinator, self.tenant, AnalystProfile.ROLE_TENANT_ADMIN, self.project)
         
         # AlertRule
         self.rule = AlertRule.objects.create(
@@ -409,7 +412,7 @@ class RaceConditionTestCase(TransactionTestCase):
     def _create_analyst(self, username):
         """Helper to create analyst user."""
         user = User.objects.create_user(username=username, password="test")
-        set_profile(user, self.tenant, AnalystProfile.ROLE_ANALYST)
+        set_profile(user, self.tenant, AnalystProfile.ROLE_ANALYST, self.project)
         return user
     
     def _create_alert(self, status=Alert.STATUS_ACKNOWLEDGED):

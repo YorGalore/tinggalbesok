@@ -1860,3 +1860,108 @@ def incident_attribution(incident):
         None,
     )
     return {"total": total, "targets": targets, "suggested_opd": suggested}
+
+
+def get_workload_dashboard(project):
+    """FR-DB-001..003: Agregasi beban kerja alert per analis dan belum ditugaskan.
+
+    Menjalankan paling banyak 3 query konstan (tanpa N+1) dan terisolasi ke satu project:
+    1. Agregasi GROUP BY assignee pada Alert bertuan.
+    2. Fetch User + select_related('analyst_profile') dalam satu query IN.
+    3. Agregasi Alert tanpa pemilik (assignee IS NULL).
+    """
+    from django.contrib.auth import get_user_model
+
+    empty_unassigned = {
+        "new": 0,
+        "acknowledged": 0,
+        "reopened": 0,
+        "resolved": 0,
+        "total": 0,
+    }
+    empty_totals = {
+        "new": 0,
+        "acknowledged": 0,
+        "assigned": 0,
+        "resolved": 0,
+        "reopened": 0,
+        "total": 0,
+    }
+    if project is None:
+        return {
+            "by_analyst": [],
+            "unassigned": empty_unassigned,
+            "status_totals": empty_totals,
+        }
+
+    User = get_user_model()
+    analyst_rows = list(
+        Alert.objects.filter(project=project, assignee__isnull=False)
+        .values("assignee")
+        .annotate(
+            new=Count("id", filter=Q(status__in=[Alert.STATUS_NEW, Alert.STATUS_ACTIVE])),
+            acknowledged=Count("id", filter=Q(status=Alert.STATUS_ACKNOWLEDGED)),
+            assigned=Count("id", filter=Q(status=Alert.STATUS_ASSIGNED)),
+            resolved=Count("id", filter=Q(status=Alert.STATUS_RESOLVED)),
+            reopened=Count("id", filter=Q(status=Alert.STATUS_REOPENED)),
+            total=Count("id"),
+        )
+        .order_by("-assigned", "-total", "assignee")
+    )
+
+    analyst_ids = [row["assignee"] for row in analyst_rows]
+    analysts_map = (
+        {
+            user.id: user
+            for user in User.objects.filter(id__in=analyst_ids).select_related(
+                "analyst_profile"
+            )
+        }
+        if analyst_ids
+        else {}
+    )
+
+    max_assigned = max((row["assigned"] for row in analyst_rows), default=0)
+    by_analyst = []
+    for row in analyst_rows:
+        analyst = analysts_map.get(row["assignee"])
+        if analyst is None:
+            continue
+        assigned_pct = (
+            round((row["assigned"] / max_assigned) * 100) if max_assigned else 0
+        )
+        by_analyst.append({
+            "analyst": analyst,
+            "new": row["new"],
+            "acknowledged": row["acknowledged"],
+            "assigned": row["assigned"],
+            "resolved": row["resolved"],
+            "reopened": row["reopened"],
+            "total": row["total"],
+            "assigned_pct": assigned_pct,
+        })
+
+    unassigned = Alert.objects.filter(
+        project=project, assignee__isnull=True
+    ).aggregate(
+        new=Count("id", filter=Q(status__in=[Alert.STATUS_NEW, Alert.STATUS_ACTIVE])),
+        acknowledged=Count("id", filter=Q(status=Alert.STATUS_ACKNOWLEDGED)),
+        reopened=Count("id", filter=Q(status=Alert.STATUS_REOPENED)),
+        resolved=Count("id", filter=Q(status=Alert.STATUS_RESOLVED)),
+        total=Count("id"),
+    )
+
+    status_totals = {
+        "new": unassigned["new"] + sum(r["new"] for r in by_analyst),
+        "acknowledged": unassigned["acknowledged"] + sum(r["acknowledged"] for r in by_analyst),
+        "assigned": sum(r["assigned"] for r in by_analyst),
+        "resolved": unassigned["resolved"] + sum(r["resolved"] for r in by_analyst),
+        "reopened": unassigned["reopened"] + sum(r["reopened"] for r in by_analyst),
+        "total": unassigned["total"] + sum(r["total"] for r in by_analyst),
+    }
+
+    return {
+        "by_analyst": by_analyst,
+        "unassigned": unassigned,
+        "status_totals": status_totals,
+    }

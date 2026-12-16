@@ -822,6 +822,22 @@ def alert_list(request):
 
 
 @require_page("insiden")
+@require_role_at_least(AnalystProfile.ROLE_TENANT_ADMIN, AnalystProfile.ROLE_SUPER_ADMIN)
+@require_GET
+def workload_dashboard(request):
+    """FR-DB-001..003: Dashboard beban kerja analis per status untuk koordinator."""
+    project = _active_alert_project(request)
+    data = selectors.get_workload_dashboard(project)
+
+    return render(request, "analytics/workload_dashboard.html", {
+        "active_nav": "peringatan",
+        "by_analyst": data["by_analyst"],
+        "unassigned": data["unassigned"],
+        "status_totals": data["status_totals"],
+    })
+
+
+@require_page("insiden")
 @require_GET
 def alert_detail(request, alert_id):
     """FR-UI-002, FR-UI-003: Detail alert dengan riwayat transisi dan aksi kondisional."""

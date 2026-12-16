@@ -30,7 +30,7 @@
 | 05 | Notifikasi Outbox + Retry | Matthew | 4 | +18 | Belum |
 | 06 | Perluasan UI | Ajie | 3 | +12 | SELESAI (+25 tests) |
 | 07 | Pengujian Keamanan | Matthew | 3 | +25 | Belum |
-| 08 | Dashboard Beban Kerja | Ajie | 2 | +5 | Belum (Could) |
+| 08 | Dashboard Beban Kerja | Ajie | 2 | +5 | SELESAI (+13 tests) |
 | 09 | UAT | Semua | 2 minggu | — | Belum |
 
 **Total:** ~25 hari kerja, ~2 minggu kalender dengan paralel
@@ -156,12 +156,14 @@ pantau/
 │   │   ├── test_war_room.py                 # Plan 04
 │   │   ├── test_incident_alert_migration.py # Plan 04 (migrasi 2 tenant)
 │   │   ├── test_alert_ui.py                 # Plan 06
+│   │   ├── test_dashboard.py                # Plan 08
 │   │   ├── test_alert_security.py           # Plan 07
 │   │   └── test_notification_outbox.py      # Plan 05
 │   └── views.py               # Extend untuk war_room_incident, alert_list, alert_detail
 ├── templates/analytics/
 │   ├── alert_list.html        # Plan 06
 │   ├── alert_detail.html      # Plan 06
+│   ├── workload_dashboard.html # Plan 08
 │   └── war_room_incident.html # Plan 04
 └── docs/capstone/tanggap/
     ├── 00-discovery.md        # ✓ Selesai
@@ -184,3 +186,4 @@ pantau/
 **v0.1** — 2026-12-09: Plan awal (Arnold/Ajie/Matthew)
 **v0.2** — 2026-12-15: Update status Plan 02–04 selesai dan daftar file aktual Plan 04 (Ajie)
 **v0.3** — 2026-12-16: Update status Plan 06 selesai di atas staging pasca PR #54 (Ajie)
+**v0.4** — 2026-12-16: Update status Plan 08 selesai di atas staging pasca PR #55 — seluruh bagian Ajie (Plan 04, 06, 08) tuntas (Ajie)

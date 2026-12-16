@@ -1,6 +1,6 @@
 # Plan 08 — Dashboard Beban Kerja
 
-**Status: Belum** · **Skema: tidak** · **Pemilik: Ajie**
+**Status: SELESAI (2026-12-16)** · **Skema: tidak** · **Pemilik: Ajie**
 
 **Prioritas: Could** — kerjakan kalau L1-L7 selesai lebih cepat.
 
@@ -473,3 +473,14 @@ class WorkloadDashboardTestCase(TestCase):
 ## Next Step
 
 **L9 (UAT)** setelah L1-L8 merged.
+
+---
+
+## Catatan Realisasi (2026-12-16)
+
+Penyesuaian faktual terhadap codebase berjalan di atas `origin/staging` (`989985e`, pasca PR #53, #54, #55):
+
+- **Selector & Performa:** `get_workload_dashboard(project)` ditempatkan di `apps/analytics/selectors.py` (konsisten dengan selector analitik lainnya), menjalankan ≤ 3 query konstan dengan `select_related("analyst_profile")`, menghitung `status_totals` & `assigned_pct` di Python, dan memetakan status legacy `active` ke bucket `Baru`.
+- **URL, RBAC & BUG-02:** Route `GET /peringatan/beban-kerja/` (`analytics:workload_dashboard`) dilindungi `@require_page("insiden")`, `@require_role_at_least(ROLE_TENANT_ADMIN, ROLE_SUPER_ADMIN)`, `@require_GET`, dan memakai `_active_alert_project(request)` agar menegakkan isolasi lintas proyek BUG-02 dalam 1 tenant sekaligus tetap kompatibel dengan profil legacy (`project=None`). Tautan **Dashboard Beban Kerja** ditambahkan secara kondisional di `templates/analytics/alert_list.html`.
+- **UI On-Premise & Temuan Browser Check:** `templates/analytics/workload_dashboard.html` memakai bar proporsi CSS murni (tanpa CDN Chart.js) agar berjalan penuh offline/on-premise, serta menampilkan kolom `Teratasi (Tanpa Pemilik)` agar rincian *Belum Ditugaskan* selalu klop dengan total.
+- **Verifikasi:** +13 tes baru di `apps/analytics/tests/test_dashboard.py` (termasuk tes BUG-02 lintas proyek & regresi status legacy `active`), `check`, `makemigrations --check --dry-run`, `check --deploy --fail-level WARNING`, dan verifikasi browser langsung (`dewi.anjani` 200 & `analis.demo` 403) lulus.

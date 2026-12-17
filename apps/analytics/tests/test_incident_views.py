@@ -558,4 +558,50 @@ class IncidentSupportingMentionsTest(TestCase):
         )
 
         self.assertContains(response, "Postingan terkait (25)")
-        
+
+    
+    def test_note_says_how_many_counted_mentions_are_no_longer_available(self):
+        incident = Incident.objects.create(
+            project=self.project, title="Banjir", severity=Incident.SEVERITY_HIGH,
+            mention_count=25,
+        )
+        incident.mentions.add(*[self._mention(f"@banjir{i}") for i in range(23)])
+
+        response = self.client.get(
+            reverse("analytics:insiden_detail", args=[incident.pk])
+        )
+
+        self.assertContains(response, "2 dari 25 sebutan tidak lagi tersedia.")
+
+    def test_no_note_when_every_counted_mention_is_available(self):
+        incident = Incident.objects.create(
+            project=self.project, title="Banjir", severity=Incident.SEVERITY_HIGH,
+            mention_count=3,
+        )
+        incident.mentions.add(*[self._mention(f"@banjir{i}") for i in range(3)])
+
+        response = self.client.get(
+            reverse("analytics:insiden_detail", args=[incident.pk])
+        )
+
+        self.assertContains(response, "Postingan terkait (3)")
+        self.assertNotContains(response, "tidak lagi tersedia")
+
+    def test_show_all_link_opens_the_incidents_own_mentions(self):
+        self.incident.mentions.add(*[self._mention(f"@warga{i}") for i in range(25)])
+        self._mention("@bukan_anggota")
+
+        response = self.client.get(
+            reverse("analytics:insiden_detail", args=[self.incident.pk])
+        )
+
+        feed_url = reverse("analytics:feed")
+        self.assertContains(
+            response,
+            f'href="{feed_url}?bukti=mention&amp;incident={self.incident.pk}"',
+        )
+        self.assertContains(response, "Lihat semua 25 sebutan")
+        feed = self.client.get(
+            f"{feed_url}?bukti=mention&incident={self.incident.pk}"
+        )
+        self.assertEqual(feed.context["page_obj"].paginator.count, 25)

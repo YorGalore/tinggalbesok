@@ -3,14 +3,16 @@ from datetime import timedelta
 from html import unescape
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from apps.analytics import escalation, incidents
 from apps.analytics.models import (
     AttributionTarget, Category, Incident, IncidentEvent, Issue, IssueLabel,
-    Mention, MentionAttribution, OPD, SubCategory,
+        Mention, MentionAttribution, MentionRawPayload, OPD, SubCategory,
 )
 from apps.core.models import AnalystProfile, Platform, Project, Province, Regency, Tenant
 
@@ -607,3 +609,104 @@ class IncidentSupportingMentionsTest(TestCase):
             f"{feed_url}?bukti=mention&incident={self.incident.pk}"
         )
         self.assertEqual(feed.context["page_obj"].paginator.count, 25)
+
+
+class IncidentEvidencePanelTest(TestCase):
+    """Each mention listed on the incident page carries its evidence panel (#26)."""
+
+    def setUp(self):
+        tenant = Tenant.objects.create(name="Instansi A")
+        self.project = Project.objects.create(tenant=tenant, name="Proyek A")
+        user = get_user_model().objects.create_user(username="analis", password="rahasia123")
+        AnalystProfile.objects.update_or_create(
+            user=user, defaults={"tenant": tenant, "role": AnalystProfile.ROLE_ANALYST},
+        )
+        self.client.force_login(user)
+        self.platform = Platform.objects.create(slug="x", display_name="X")
+        province = Province.objects.create(name="DI Yogyakarta")
+        self.regency = Regency.objects.create(province=province, name="Kulon Progo")
+        self.target = AttributionTarget.objects.create(project=self.project, name="Dinas PU")
+        self.incident = Incident.objects.create(
+            project=self.project, title="Jalan Rusak", severity=Incident.SEVERITY_HIGH,
+        )
+        self.url = reverse("analytics:insiden_detail", args=[self.incident.pk])
+
+    def _mention(self, handle, project=None):
+        mention = Mention.objects.create(
+            project=project or self.project, platform=self.platform,
+            regency=self.regency, author_handle=handle,
+            content_snippet="jalan berlubang", sentiment=Mention.SENTIMENT_NEGATIVE,
+            posted_at=timezone.now(),
+        )
+        MentionRawPayload.objects.create(
+            mention=mention, payload="{}", checksum="0" * 64, byte_size=2,
+            captured_at=timezone.now(),
+        )
+        MentionAttribution.objects.create(
+            mention=mention, target=self.target, sentiment=Mention.SENTIMENT_NEGATIVE,
+        )
+        return mention
+
+    def test_every_listed_mention_has_an_evidence_panel(self):
+        self.incident.mentions.add(*[self._mention(f"@warga{i}") for i in range(25)])
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, 'class="feed-provenance"', count=20)
+
+    def test_list_says_how_many_of_the_total_it_shows(self):
+        self.incident.mentions.add(*[self._mention(f"@warga{i}") for i in range(25)])
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "Menampilkan 20 dari 25 sebutan")
+
+    def test_panels_add_no_queries_per_mention(self):
+        small = Incident.objects.create(
+            project=self.project, title="Kecil", severity=Incident.SEVERITY_LOW,
+        )
+        large = Incident.objects.create(
+            project=self.project, title="Besar", severity=Incident.SEVERITY_LOW,
+        )
+        small.mentions.add(*[self._mention(f"@kecil{i}") for i in range(2)])
+        large.mentions.add(*[self._mention(f"@besar{i}") for i in range(20)])
+        small_url = reverse("analytics:insiden_detail", args=[small.pk])
+        large_url = reverse("analytics:insiden_detail", args=[large.pk])
+        self.client.get(small_url)  # warm-up, so one-time queries are not counted
+
+        with CaptureQueriesContext(connection) as small_ctx:
+            self.client.get(small_url)
+        with CaptureQueriesContext(connection) as large_ctx:
+            self.client.get(large_url)
+
+        self.assertEqual(len(small_ctx), len(large_ctx))
+
+    def test_another_tenants_mention_never_appears_in_the_list(self):
+        other = Project.objects.create(
+            tenant=Tenant.objects.create(name="Instansi B"), name="Proyek B",
+        )
+        mine = self._mention("@milik_sendiri")
+        foreign = self._mention("@milik_tetangga", project=other)
+        self.incident.mentions.add(mine, foreign)
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "@milik_sendiri")
+        self.assertNotContains(response, "@milik_tetangga")
+        self.assertContains(response, 'class="feed-provenance"', count=1)
+
+    def test_detail_page_ships_the_copy_script_for_the_panels(self):
+        self.incident.mentions.add(self._mention("@warga"))
+
+        response = self.client.get(self.url)
+
+        self.assertContains(response, "data-provenance-copy")
+        self.assertContains(response, "navigator.clipboard")
+
+    def test_feed_still_ships_the_copy_script(self):
+        self._mention("@warga")
+
+        response = self.client.get(reverse("analytics:feed"))
+
+        self.assertContains(response, "navigator.clipboard")
+        

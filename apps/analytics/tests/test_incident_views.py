@@ -523,8 +523,10 @@ class IncidentSignalLinkTest(TestCase):
             signal["evidence_params"] = {}
         assessment.save(update_fields=["signals"])
         detail = self.client.get(reverse("analytics:insiden_detail", args=[self.incident.pk]))
-        self.assertNotContains(detail, "?bukti=mention")
+        self.assertNotContains(detail, "Lihat periode ini")
+        self.assertNotContains(detail, "Lihat percakapan")
         self.assertContains(detail, "Bukti belum tertaut")
+
 
 class IncidentSupportingMentionsTest(TestCase):
     """PR-2 of #26: the detail page counts every mention behind the incident,

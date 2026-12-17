@@ -1,0 +1,78 @@
+<script>
+/* Salin bukti provenance sebagai teks biasa (F-04).
+ *
+ * navigator.clipboard hanya ada di secure context. Deployment bisa berjalan di
+ * HTTP polos lewat DJANGO_BEHIND_TLS, jadi ada jalur cadangan berbasis seleksi
+ * teks. Tidak ada dependensi luar. */
+(function () {
+  "use strict";
+
+  function collect(details) {
+    var lines = [];
+    var rows = details.querySelectorAll(".feed-provenance-row");
+    Array.prototype.forEach.call(rows, function (row) {
+      var label = row.querySelector("dt");
+      var value = row.querySelector(".feed-provenance-value, .feed-provenance-url, .feed-provenance-models");
+      if (!label || !value) {
+        return;
+      }
+      var text = (value.innerText || value.textContent || "").replace(/\s+/g, " ").trim();
+      if (text) {
+        lines.push(label.textContent.trim() + ": " + text);
+      }
+    });
+    return lines.join("\n");
+  }
+
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (error) {
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function announce(status, message) {
+    if (status) {
+      status.textContent = message;
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-provenance-copy]");
+    if (!button) {
+      return;
+    }
+    var details = button.closest(".feed-provenance");
+    if (!details) {
+      return;
+    }
+    var status = details.querySelector(".feed-provenance-copy-status");
+    var text = collect(details);
+    if (!text) {
+      announce(status, "Tidak ada bukti untuk disalin.");
+      return;
+    }
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(function () {
+        announce(status, "Bukti tersalin.");
+      }).catch(function () {
+        announce(status, legacyCopy(text) ? "Bukti tersalin." : "Gagal menyalin, blok teks bisa diseleksi manual.");
+      });
+      return;
+    }
+    announce(status, legacyCopy(text) ? "Bukti tersalin." : "Gagal menyalin, blok teks bisa diseleksi manual.");
+  });
+}());
+</script>

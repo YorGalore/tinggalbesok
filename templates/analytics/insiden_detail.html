@@ -278,13 +278,19 @@
     </div>
 
     <details class="incident-related">
-      <summary>Postingan terkait ({{ related_mentions|length }})</summary>
+      <summary>Postingan terkait ({{ related_total }})</summary>
       <ul>
         {% for mention in related_mentions %}
           <li><span class="handle">{{ mention.author_handle }}</span>{{ mention.content_snippet }}</li>
         {% endfor %}
       </ul>
+      {% if related_total %}
+      <p class="incident-action-note"><a class="mono-link" href="{% url 'analytics:feed' %}?bukti=mention&amp;incident={{ incident.pk }}">Lihat semua {{ related_total }} sebutan →</a></p>
+      {% endif %}
     </details>
+    {% if related_missing %}
+    <p class="incident-action-note">{{ related_missing }} dari {{ incident.mention_count }} sebutan tidak lagi tersedia.</p>
+    {% endif %}
     <p class="incident-action-note">Sistem menyarankan; penugasan dan perubahan status dilakukan oleh pejabat berwenang. Setiap tindakan tercatat pada lini masa audit.</p>
   </aside>
 </div>

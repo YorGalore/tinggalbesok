@@ -1132,11 +1132,15 @@ def insiden_detail(request, incident_id):
         (value, label) for value, label in Incident.STATUS_CHOICES if value in allowed_statuses
     ]
 
+    supporting = incidents.supporting_mentions(incident)
+    supporting_total = supporting.count()
     return render(request, "analytics/insiden_detail.html", {
         "active_nav": "insiden",
         "incident": incident,
         "events": incident.events.all(),
-        "related_mentions": incidents.supporting_mentions(incident)[:20],
+        "related_mentions": supporting[:20],
+        "related_total": supporting_total,
+        "related_missing": max(incident.mention_count - supporting_total, 0),
         "opds": OPD.objects.filter(project=incident.project, is_active=True),
         "status_choices": Incident.STATUS_CHOICES,
         "allowed_status_choices": allowed_status_choices,

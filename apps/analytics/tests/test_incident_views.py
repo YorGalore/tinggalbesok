@@ -525,3 +525,37 @@ class IncidentSignalLinkTest(TestCase):
         detail = self.client.get(reverse("analytics:insiden_detail", args=[self.incident.pk]))
         self.assertNotContains(detail, "?bukti=mention")
         self.assertContains(detail, "Bukti belum tertaut")
+
+class IncidentSupportingMentionsTest(TestCase):
+    """PR-2 of #26: the detail page counts every mention behind the incident,
+    not only the first twenty shown."""
+
+    def setUp(self):
+        tenant = Tenant.objects.create(name="Instansi A")
+        self.project = Project.objects.create(tenant=tenant, name="Proyek A")
+        user = get_user_model().objects.create_user(username="analis", password="rahasia123")
+        AnalystProfile.objects.update_or_create(
+            user=user, defaults={"tenant": tenant, "role": AnalystProfile.ROLE_ANALYST},
+        )
+        self.client.force_login(user)
+        self.platform = Platform.objects.create(slug="x", display_name="X")
+        self.incident = Incident.objects.create(
+            project=self.project, title="Jalan Rusak", severity=Incident.SEVERITY_HIGH,
+        )
+
+    def _mention(self, handle):
+        return Mention.objects.create(
+            project=self.project, platform=self.platform, author_handle=handle,
+            content_snippet="jalan berlubang", sentiment=Mention.SENTIMENT_NEGATIVE,
+            posted_at=timezone.now(),
+        )
+
+    def test_count_reports_every_supporting_mention_not_only_the_first_twenty(self):
+        self.incident.mentions.add(*[self._mention(f"@warga{i}") for i in range(25)])
+
+        response = self.client.get(
+            reverse("analytics:insiden_detail", args=[self.incident.pk])
+        )
+
+        self.assertContains(response, "Postingan terkait (25)")
+        
